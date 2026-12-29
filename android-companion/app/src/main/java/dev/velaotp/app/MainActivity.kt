@@ -2,7 +2,6 @@ package dev.velaotp.app
 
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import dev.velaotp.app.data.AppLock
 import dev.velaotp.app.data.ThemeStore
 import dev.velaotp.app.data.VaultRepository
@@ -21,7 +21,8 @@ import dev.velaotp.app.ui.LockScreen
 import dev.velaotp.app.ui.VelaOtpTheme
 import dev.velaotp.app.ui.VelaPalette
 
-class MainActivity : ComponentActivity() {
+/** FragmentActivity is required by androidx BiometricPrompt for the system unlock prompt. */
+class MainActivity : FragmentActivity() {
     private var onBackground: (() -> Unit)? = null
     private var onForeground: (() -> Unit)? = null
 

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,8 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.fragment.app.FragmentActivity
 import dev.velaotp.app.data.AppLock
 import dev.velaotp.app.data.PinCrypto
 
@@ -71,7 +78,8 @@ private fun PinKeypad(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     onConfirm: () -> Unit,
-    confirmEnabled: Boolean
+    confirmEnabled: Boolean,
+    confirmLabel: String = "确定"
 ) {
     val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("删除", "0", "确定"))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -101,9 +109,11 @@ private fun PinKeypad(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             Text(
-                                text = label,
-                                style = if (isConfirm || isDelete) {
-                                    body(16, if (isConfirm) VelaPalette.MintInk else VelaPalette.TextMid, weight = FontWeight.SemiBold)
+                                text = if (isConfirm) confirmLabel else label,
+                                style = if (isConfirm) {
+                                    body(if (confirmLabel.length > 2) 14 else 16, if (confirmEnabled) VelaPalette.MintInk else VelaPalette.TextMid, weight = FontWeight.SemiBold)
+                                } else if (isDelete) {
+                                    body(16, VelaPalette.TextMid, weight = FontWeight.SemiBold)
                                 } else {
                                     mono(24, VelaPalette.TextHi, weight = FontWeight.SemiBold)
                                 }
@@ -115,6 +125,22 @@ private fun PinKeypad(
         }
     }
 }
+
+/** How many digits are entered / the maximum for the free-length steps: "已输入 7 位 · 最多 12 位". */
+private fun pinProgressLabel(filled: Int, confirmed: Int? = null): String =
+    if (confirmed != null) "已输入 $filled / $confirmed 位" else "已输入 $filled 位 · 最多 ${PinCrypto.MAX_LEN} 位"
+
+/** Status line under the PIN dots: error first, otherwise live length feedback. */
+private fun pinStepStatus(input: String, error: String, confirmTarget: Int? = null): String = when {
+    error.isNotEmpty() -> error
+    confirmTarget != null -> pinProgressLabel(input.length, confirmTarget)
+    input.isEmpty() -> "6–${PinCrypto.MAX_LEN} 位数字，输完点「确定」"
+    else -> pinProgressLabel(input.length)
+}
+
+/** Confirm-key label that states the length being submitted, so 6 digits never looks like the max. */
+private fun confirmKeyLabel(input: String): String =
+    if (input.length >= PinCrypto.MIN_LEN) "确定·${input.length}位" else "确定"
 
 /** Modal that resets the lock with a recovery code, then shows a fresh recovery code. */
 @Composable
@@ -210,11 +236,15 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                     "new", "confirm" -> {
                         Text(if (step == "new") "设置新 PIN" else "再次输入新 PIN", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
                         Spacer(Modifier.height(6.dp))
-                        Text("6–12 位数字。重置后会生成新的恢复代码。", style = body(13, VelaPalette.TextMid))
-                        Spacer(Modifier.height(16.dp))
-                        PinDots(pin.length, if (step == "confirm") firstPin.length else pin.length.coerceAtLeast(6), error.isNotEmpty())
+                        Text("6–12 位数字，输完点「确定」。重置后会生成新的恢复代码。", style = body(13, VelaPalette.TextMid), textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(14.dp))
+                        PinDots(pin.length, if (step == "confirm") firstPin.length else PinCrypto.MAX_LEN, error.isNotEmpty())
                         Spacer(Modifier.height(8.dp))
-                        Text(error.ifEmpty { " " }, style = body(12, VelaPalette.Coral), modifier = Modifier.height(18.dp))
+                        Text(
+                            pinStepStatus(pin, error, if (step == "confirm") firstPin.length else null),
+                            style = body(12, if (error.isNotEmpty()) VelaPalette.Coral else VelaPalette.TextLo),
+                            modifier = Modifier.height(18.dp)
+                        )
                         PinKeypad(
                             onDigit = { ch ->
                                 if (pin.length < PinCrypto.MAX_LEN) {
@@ -228,7 +258,8 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                                 error = ""
                             },
                             onConfirm = { if (pin.length >= PinCrypto.MIN_LEN) submitPin() },
-                            confirmEnabled = pin.length >= PinCrypto.MIN_LEN
+                            confirmEnabled = pin.length >= PinCrypto.MIN_LEN,
+                            confirmLabel = confirmKeyLabel(pin)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -293,13 +324,72 @@ private fun DialogAction(
     }
 }
 
+@Composable
+private fun FingerprintIcon(color: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        fun arc(l: Float, t: Float, r: Float, b: Float, start: Float, sweep: Float, alpha: Float = 1f) {
+            drawArc(
+                color = color.copy(alpha = alpha),
+                startAngle = start,
+                sweepAngle = sweep,
+                useCenter = false,
+                topLeft = Offset(w * l, h * t),
+                size = Size(w * (r - l), h * (b - t)),
+                style = stroke
+            )
+        }
+        arc(0.10f, 0.06f, 0.90f, 0.86f, 195f, 150f)
+        arc(0.24f, 0.20f, 0.76f, 0.76f, 200f, 140f, 0.9f)
+        arc(0.38f, 0.34f, 0.62f, 0.66f, 205f, 130f, 0.8f)
+        drawCircle(color, radius = 0.8.dp.toPx(), center = Offset(w * 0.5f, h * 0.70f))
+    }
+}
+
 /** Full-screen gate shown before the companion UI when the app lock is enabled. */
 @Composable
 fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var recoveryOpen by remember { mutableStateOf(false) }
     val pinLen = remember { lock.pinLength() }
+    var bioOn by remember { mutableStateOf(lock.biometricEnabled()) }
+    var bioBusy by remember { mutableStateOf(false) }
+
+    fun launchBiometric() {
+        val act = activity ?: return
+        if (!bioOn || bioBusy) return
+        val blob = lock.biometricBlob()
+        if (blob == null) {
+            bioOn = false
+            return
+        }
+        bioBusy = true
+        error = ""
+        BiometricGate.promptUnlock(act, blob) { outcome ->
+            bioBusy = false
+            when (outcome) {
+                is BioOutcome.Success -> {
+                    if (lock.verifyBiometric(outcome.cipher)) {
+                        onUnlocked()
+                    } else {
+                        error = "生物识别解锁失败，请使用 PIN"
+                    }
+                }
+                BioOutcome.Invalidated -> {
+                    lock.disableBiometric()
+                    bioOn = false
+                    error = "指纹信息已变更，请用 PIN 解锁后重新开启"
+                }
+                is BioOutcome.Failed -> error = outcome.message
+                BioOutcome.Cancelled -> Unit
+            }
+        }
+    }
 
     fun submit(value: String) {
         if (lock.verify(value)) {
@@ -307,6 +397,15 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
         } else {
             error = "PIN 不正确，请重试"
             pin = ""
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // Offer the system prompt right away when biometric unlock is enabled; the PIN keypad
+        // stays visible behind it as the fallback.
+        if (bioOn) {
+            kotlinx.coroutines.delay(180)
+            launchBiometric()
         }
     }
 
@@ -345,7 +444,33 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
                 style = body(13, VelaPalette.Coral),
                 modifier = Modifier.height(20.dp)
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(if (bioOn) 8.dp else 18.dp))
+            if (bioOn) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = VelaPalette.PanelHi,
+                    border = BorderStroke(1.dp, VelaPalette.Mint.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !bioBusy) { launchBiometric() }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FingerprintIcon(if (bioBusy) VelaPalette.TextMid else VelaPalette.Mint)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (bioBusy) "等待系统验证…" else "指纹 / 图案解锁",
+                            style = body(15, if (bioBusy) VelaPalette.TextMid else VelaPalette.Mint, weight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
             PinKeypad(
                 onDigit = { ch ->
                     if (pin.length < PinCrypto.MAX_LEN) {
@@ -403,13 +528,14 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
     }
     val hint = when (step) {
         "verify" -> "输入当前 PIN"
-        "new" -> if (mode == PinMode.SETUP) "设置 6–12 位数字 PIN" else "输入新的 6–12 位 PIN"
+        "new" -> if (mode == PinMode.SETUP) "输入 6–12 位数字，输完点「确定」" else "输入新的 6–12 位 PIN，输完点「确定」"
         "confirm" -> "再次输入以确认"
         else -> "忘记 PIN 时凭此代码重置，仅显示这一次"
     }
+    // Verify knows the exact length; new / confirm show all 12 slots so the limit is visible.
     val dotTotal = when (step) {
         "verify" -> lock.pinLength()
-        else -> input.length.coerceAtLeast(6)
+        else -> PinCrypto.MAX_LEN
     }
 
     fun submit() {
@@ -498,7 +624,16 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                     Spacer(Modifier.height(18.dp))
                     PinDots(input.length, dotTotal, error.isNotEmpty())
                     Spacer(Modifier.height(10.dp))
-                    Text(error.ifEmpty { " " }, style = body(13, VelaPalette.Coral), modifier = Modifier.height(20.dp))
+                    val status = if (step == "verify") {
+                        error.ifEmpty { " " }
+                    } else {
+                        pinStepStatus(input, error, if (step == "confirm") firstPin.length else null)
+                    }
+                    Text(
+                        status,
+                        style = body(13, if (error.isNotEmpty()) VelaPalette.Coral else VelaPalette.TextLo),
+                        modifier = Modifier.height(20.dp)
+                    )
                     Spacer(Modifier.height(8.dp))
                     PinKeypad(
                         onDigit = { ch ->
@@ -516,7 +651,8 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                             error = ""
                         },
                         onConfirm = { if (input.length >= PinCrypto.MIN_LEN) submit() },
-                        confirmEnabled = input.length >= PinCrypto.MIN_LEN
+                        confirmEnabled = input.length >= PinCrypto.MIN_LEN,
+                        confirmLabel = if (step == "verify") "确定" else confirmKeyLabel(input)
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(

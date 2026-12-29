@@ -33,11 +33,29 @@ mac    = HMAC-SHA256(macKey, "vo1|" + saltB64 + "|" + rounds + "|" + ivB64 + "|"
 - 自带实现可在 Node 端用 NIST SP 800-38A / FIPS-197 向量与 Node `crypto` 交叉验证，行为完全确定。
 - 代价：性能不如原生；但条目库仅数 KB，实测开销可忽略（见 `watch-app/test/run.mjs` 输出）。
 
-## PIN 策略
+## PIN 策略（手表端）
 
 - 6–12 位数字（默认 6 位）；设置时需二次确认。
 - 打开应用即进入锁屏；`onHide` / `onDestroy` 清空内存中的明文条目并重新上锁。
 - 连续 5 次 PIN 或 MAC 校验失败：删除 `vo_vault`、`vo_recent`，重置 `vo_pin_set`，需重新设置 PIN 并重新同步。
+
+## 手机端应用锁与生物识别解锁
+
+- 「启动时要求 PIN」：6–12 位数字，可自由选择长度（界面显示 12 个圆点槽位、实时位数与「确定·N位」）。
+  本机 DEK（随机 256 位）由 PIN 派生的 KEK（PBKDF2-HMAC-SHA256 12 万轮）和恢复码派生的 KEK 包裹（AES-256-GCM），
+  不落盘 PIN 或其哈希；锁定时内存中的 DEK 清零；离开超过 1 分钟返回需重新解锁。
+- 可选的「指纹 / 图案解锁」（Android 8.0+，`minSdk 28`）：
+  - 开启后，DEK 额外被一枚 Android Keystore 非导出 AES-256-GCM 密钥（别名 `velaotp_bio_wrap_v1`）包裹，
+    存为 `security.bio.wrap = "b1:" + b64(12B IV || 密文+Tag)`。PIN / 恢复码包裹保持不变，PIN 始终可用。
+  - 该 Keystore 密钥要求**用户认证**：Android 11+ 使用 per-use 认证（`setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)`），
+    每次加解密都必须通过 `BiometricPrompt` + `CryptoObject` 完成一次新的系统认证（指纹/面容，或锁屏图案/密码）；
+    Android 10 及以下退化为 30 秒时效密钥（`setUserAuthenticationValidityDurationSeconds(30)`），系统提示通过后窗口期内可解密。
+  - `BiometricPrompt` 允许 `BIOMETRIC_STRONG | DEVICE_CREDENTIAL`（Android 10 及以下为 `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`），
+    因此系统指纹或系统锁屏图案/密码任一验证通过即可解锁应用。
+  - 录入新指纹/面容会使 Keystore 密钥失效（`KeyPermanentlyInvalidatedException`）：锁屏页提示「指纹信息已变更」并回退到 PIN；
+    用 PIN 解锁后可在设置中重新开启（重新生成密钥并包裹当前 DEK）。
+  - 修改 PIN、用恢复码重置 PIN 不改变 DEK，生物识别包裹保持有效；关闭应用锁或旧版锁迁移时删除 Keystore 密钥与包裹。
+  - 换机/恢复备份不会带出该密钥，生物识别解锁在新机上不可用（显示为未开启），需重新开启。
 
 ## 威胁模型
 
@@ -50,8 +68,8 @@ mac    = HMAC-SHA256(macKey, "vo1|" + saltB64 + "|" + rounds + "|" + ivB64 + "|"
 | 截获手机→手表 BLE 同步载荷 | ❌ | v1 载荷为明文 JSON，信任域等同小米运动健康链路；端到端加密列入路线图 |
 | 相机与二维码 | `CAMERA` 仅在打开扫一扫时申请；处理在本机进行，图像不上传；扫码结果若为 `otpauth://` 即按导入语义生成未处理条目 |
 | 手表回传的状态消息 | ⚠️ | `velaotp.query` 的响应在手表**已解锁**时包含明文 Secret（与推送载荷同信任域，走 BLE + 穿戴服务）；锁定时只回 `locked:true`。手机将快照存于应用私有 SharedPreferences（与条目同目录、同样未加密） |
-| 恢复代码泄露 | ⚠️ 中 | 12 位（约 60 bit）一次性展示；服务端只存归一化（去分隔符、大写）后的 PBKDF2 哈希，使用后立即换新 PIN 与新恢复代码；显示恢复代码时建议离线抄写或存入密码管理器 |\n| 手机端他人翻看 | ✅ 部分 | 「启动时要求 PIN」应用锁：PBKDF2-HMAC-SHA256 120000 轮、16 字节随机盐、常量时间比较；只存哈希。离开超过 1 分钟返回需重输。PIN 仅做界面门禁，不加密底层存储（系统级数据保护依赖 Android 沙箱） |
-| 手机本地数据库 | ✅ | SQLite 中条目与快照均为 AES-256-GCM 密文；DEK 在设 PIN 时仅由 PIN/恢复码派生 KEK 包裹（PBKDF2 12 万轮），无 PIN 时由 Android Keystore 设备密钥包裹；锁定后内存 DEK 清零 |\n| 备份文件 | ✅ 取决于密码 | 导出文件使用用户设置的密码（PBKDF2-HMAC-SHA256 12 万轮）+ AES-256-GCM 加密，不含明文条目、PIN 或密钥材料；密码弱则文件弱 |\n| 卸载/换机 | — | 卸载会清空应用私有数据库，请用导出备份迁移；PIN 不随备份导出，新机重设 |\n| 手机端恶意应用读取 | ⚠️ | 伴生端数据存于应用私有目录；已 root 的设备不设防。本机复制验证码时在 Android 13+ 标记 `IS_SENSITIVE`（系统剪贴板预览不放明文），但剪贴板对输入法/前台应用仍可见，用完可覆盖 |
+| 恢复代码泄露 | ⚠️ 中 | 12 位（约 60 bit）一次性展示；服务端只存归一化（去分隔符、大写）后的 PBKDF2 哈希，使用后立即换新 PIN 与新恢复代码；显示恢复代码时建议离线抄写或存入密码管理器 |\n| 手机端他人翻看 | ✅ 部分 | 「启动时要求 PIN」应用锁：PBKDF2-HMAC-SHA256 12 万轮派生 KEK 包裹 DEK，不存 PIN 哈希；离开超过 1 分钟返回需重输。可选「指纹 / 图案解锁」绑定 Android Keystore 用户认证密钥，通过系统 BiometricPrompt（指纹/面容或锁屏图案、密码）后解密 DEK；PIN 始终作为回退 |
+| 手机本地数据库 | ✅ | SQLite 中条目与快照均为 AES-256-GCM 密文；DEK 在设 PIN 时由 PIN/恢复码派生 KEK 包裹（PBKDF2 12 万轮），可选再被 Keystore 生物识别密钥包裹；无 PIN 时由 Android Keystore 设备密钥包裹；锁定后内存 DEK 清零。系统级数据保护仍依赖 Android 沙箱与设备锁屏 |\n| 备份文件 | ✅ 取决于密码 | 导出文件使用用户设置的密码（PBKDF2-HMAC-SHA256 12 万轮）+ AES-256-GCM 加密，不含明文条目、PIN 或密钥材料；密码弱则文件弱 |\n| 卸载/换机 | — | 卸载会清空应用私有数据库，请用导出备份迁移；PIN 不随备份导出，新机重设 |\n| 手机端恶意应用读取 | ⚠️ | 伴生端数据存于应用私有目录；已 root 的设备不设防。本机复制验证码时在 Android 13+ 标记 `IS_SENSITIVE`（系统剪贴板预览不放明文），但剪贴板对输入法/前台应用仍可见，用完可覆盖 |
 | 侧载被篡改的 `.rpk` / APK | ❌ | 只安装自行构建或可信来源的产物，核对构建哈希 |
 | Bitwarden 导出文件泄露 | ❌ | 导出文件是明文全库，用完立即删除，不要放云盘/聊天记录 |
 | 手表系统时间被改 | ⚠️ | TOTP 依赖系统时间；时间来自手机同步，未做额外校验 |

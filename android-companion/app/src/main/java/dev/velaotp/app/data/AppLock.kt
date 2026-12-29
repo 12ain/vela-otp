@@ -88,6 +88,22 @@ class AppLock(context: Context) {
 
     fun hasRecovery(): Boolean = repo.hasRecovery()
 
+    // ---- optional system biometric / device-credential unlock (PIN stays as fallback) -------
+
+    fun biometricEnabled(): Boolean = repo.hasBiometricUnlock()
+
+    fun biometricBlob(): String? = repo.biometricBlob()
+
+    /** Call after the system prompt authenticated; [cipher] is the CryptoObject cipher (API 30+). */
+    fun enableBiometric(cipher: javax.crypto.Cipher?): Boolean = repo.enableBiometricUnlock(cipher)
+
+    /** Call after the system prompt authenticated; unlocks the vault on success. */
+    fun verifyBiometric(cipher: javax.crypto.Cipher?): Boolean = repo.unlockWithBiometric(cipher)
+
+    fun disableBiometric() {
+        repo.disableBiometricUnlock()
+    }
+
     fun disable() {
         repo.disablePin()
     }

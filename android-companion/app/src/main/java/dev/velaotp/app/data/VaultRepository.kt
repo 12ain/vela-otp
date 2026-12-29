@@ -5,6 +5,7 @@ import dev.velaotp.app.model.TotpEntry
 import dev.velaotp.app.model.WatchSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
+import javax.crypto.Cipher
 
 /**
  * Single source of truth for local data: SQLite ([VaultDb]) plus envelope encryption.
@@ -14,6 +15,9 @@ import org.json.JSONObject
  *  - With an app PIN enabled the DEK is wrapped only by the PIN-derived KEK (PBKDF2-HMAC-SHA256)
  *    and by the recovery-code-derived KEK. Changing the PIN / using a recovery code only re-wraps
  *    the DEK, so existing ciphertext stays readable.
+ *  - Optionally (PIN enabled + "生物识别解锁" on) the DEK is also wrapped by a Keystore key that
+ *    requires a fresh system biometric / device-credential authentication (see [BiometricKey]).
+ *    The PIN wraps stay valid, so PIN unlock is always available as fallback.
  *  - Without a PIN the DEK is wrapped by a non-exportable Android Keystore key (device-bound).
  *  - Backup files use their own passphrase-derived key (see [BackupManager]).
  */
@@ -41,6 +45,55 @@ class VaultRepository private constructor(private val context: Context) {
     fun hasPin(): Boolean = readSec().optJSONObject("pin") != null
     fun pinLength(): Int = readSec().optJSONObject("pin")?.optInt("len", 6) ?: 6
     fun hasRecovery(): Boolean = readSec().optJSONObject("recovery") != null
+
+    /**
+     * True when the DEK is wrapped by the biometric/device-credential gated Keystore key.
+     * Returns false when the Keystore key is gone (e.g. database restored on a new phone), so the
+     * UI falls back to PIN only. A key invalidated by enrollment changes is detected and cleaned
+     * up on the first unlock attempt ([BiometricKey.decryptCipher]).
+     */
+    fun hasBiometricUnlock(): Boolean {
+        val blob = readSec().optJSONObject("bio")?.optString("wrap") ?: return false
+        if (!blob.startsWith(BiometricKey.PREFIX)) return false
+        return BiometricKey.keyExists()
+    }
+
+    fun biometricBlob(): String? {
+        val blob = readSec().optJSONObject("bio")?.optString("wrap") ?: return null
+        return blob.takeIf { it.startsWith(BiometricKey.PREFIX) }
+    }
+
+    /** Wraps the current DEK with the biometric key after the system prompt authenticated. */
+    fun enableBiometricUnlock(cipher: Cipher?): Boolean {
+        val current = dek ?: return false
+        // API 30+ binds the operation to the authenticated cipher; older releases use the
+        // short-lived authenticated key directly.
+        val wrapped = if (cipher != null) BiometricKey.wrapWithCipher(cipher, current) else BiometricKey.wrap(current)
+        if (wrapped == null) return false
+        val sec = readSec()
+        sec.put("bio", JSONObject().put("wrap", wrapped))
+        writeSec(sec)
+        return true
+    }
+
+    /** Unlocks the DEK after a successful system biometric / device-credential prompt. */
+    fun unlockWithBiometric(cipher: Cipher?): Boolean {
+        val blob = biometricBlob() ?: return false
+        val plain = if (cipher != null) BiometricKey.unwrapWithCipher(cipher, blob) else BiometricKey.unwrap(blob)
+        if (plain == null) return false
+        dek = plain
+        migrateLegacy()
+        return true
+    }
+
+    fun disableBiometricUnlock() {
+        val sec = readSec()
+        if (sec.has("bio")) {
+            sec.remove("bio")
+            writeSec(sec)
+        }
+        BiometricKey.deleteKey()
+    }
     fun isUnlocked(): Boolean = dek != null
 
     /** Drops the in-memory data key; call when the app returns to the lock screen. */
@@ -137,6 +190,8 @@ class VaultRepository private constructor(private val context: Context) {
         val next = JSONObject()
             .put("pin", pinWrap(current, pin, pin.length))
             .put("recovery", recoveryWrap(current, code))
+        // The DEK is unchanged, so an existing biometric wrap stays valid across PIN changes.
+        readSec().optJSONObject("bio")?.let { next.put("bio", it) }
         writeSec(next)
         legacyLock.edit().clear().apply()
         return code
@@ -147,6 +202,7 @@ class VaultRepository private constructor(private val context: Context) {
         val current = dek ?: return false
         val wrapped = deviceWrap(current) ?: return false
         writeSec(JSONObject().put("device", JSONObject().put("wrap", wrapped)))
+        BiometricKey.deleteKey()
         legacyLock.edit().clear().apply()
         return true
     }
@@ -171,6 +227,7 @@ class VaultRepository private constructor(private val context: Context) {
             .put("pin", pinWrap(fresh, pin, pin.length))
             .put("recovery", recoveryWrap(fresh, code))
         writeSec(sec)
+        BiometricKey.deleteKey()
         dek = fresh
         legacyLock.edit().clear().apply()
         migrateLegacy()

@@ -2,6 +2,7 @@ package dev.velaotp.app
 
 import dev.velaotp.app.data.BackupManager
 import dev.velaotp.app.data.CryptoBox
+import dev.velaotp.app.data.WrapBlob
 import dev.velaotp.app.model.TotpEntry
 import dev.velaotp.app.model.WatchSnapshot
 import org.junit.Assert.assertEquals
@@ -79,5 +80,22 @@ class StorageCryptoTest {
         assertEquals(2, decoded.entries.size)
         assertNull(decoded.snapshot)
         assertNull(decoded.themeId)
+    }
+
+    @Test
+    fun wrapBlobPacksIvAndCiphertextAndRejectsMalformedInput() {
+        val iv = ByteArray(12) { it.toByte() }
+        val ct = ByteArray(20) { (it * 3).toByte() }
+        val blob = WrapBlob.pack("b1:", iv, ct)
+        assertTrue(blob.startsWith("b1:"))
+        val (outIv, outCt) = WrapBlob.split("b1:", blob)!!
+        assertTrue(iv.contentEquals(outIv))
+        assertTrue(ct.contentEquals(outCt))
+        // wrong prefix, garbage base64, missing ciphertext and truncated IV are all rejected
+        assertNull(WrapBlob.split("d1:", blob))
+        assertNull(WrapBlob.split("b1:", "b1:not base64!!"))
+        assertNull(WrapBlob.split("b1:", "b1:" + CryptoBox.b64(ByteArray(12))))
+        assertNull(WrapBlob.split("b1:", "b1:" + CryptoBox.b64(ByteArray(5))))
+        assertNull(WrapBlob.split("b1:", ""))
     }
 }

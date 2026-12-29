@@ -64,16 +64,18 @@
 |---|---|
 | `data/OtpAuthParser.kt` | 解析 otpauth URI；默认值与校验规则同 `protocol.js` / `bw2otpauth.py`，id 规则三端一致 |
 | `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
-| `data/VaultDb.kt` | SQLiteOpenHelper（`velaotp.db` v1）：`entries(id, payload, pos, updated_at)` 与 `kv(k, v)`；schema 版本化供升级迁移 |\n| `data/VaultRepository.kt` | 单例数据层：DEK 管理、PIN/恢复码/设备密钥包裹（`security` kv）、条目 AES-GCM 加解密、快照、旧 SharedPreferences 迁移 |\n| `data/CryptoBox.kt` / `data/DeviceKey.kt` | AES-256-GCM 信封（`v1:`）与 PBKDF2；Android Keystore 设备包裹密钥（`d1:`） |\n| `data/BackupManager.kt` | 可移植加密备份文件（PBKDF2 + AES-256-GCM，含条目/快照/主题）编码与解码 |\n| `data/EntryCodec.kt`、`data/EntryStore.kt` | 条目 JSON 编解码；EntryStore 现委托给 VaultRepository（保留原 API） |
+| `data/VaultDb.kt` | SQLiteOpenHelper（`velaotp.db` v1）：`entries(id, payload, pos, updated_at)` 与 `kv(k, v)`；schema 版本化供升级迁移 |\n| `data/VaultRepository.kt` | 单例数据层：DEK 管理、PIN/恢复码/设备密钥包裹（`security` kv）、条目 AES-GCM 加解密、快照、旧 SharedPreferences 迁移 |\n| `data/CryptoBox.kt` / `data/DeviceKey.kt` | AES-256-GCM 信封（`v1:`）与 PBKDF2；Android Keystore 设备包裹密钥（`d1:`） |
+| `data/BiometricKey.kt` / `data/WrapBlob.kt` | Android Keystore 用户认证密钥（AES-256-GCM，per-use CryptoObject 或 30s 时效，包裹格式 `b1:`）；`WrapBlob` 通用的 IV+密文打包/解析（纯 JVM 可单测） | |\n| `data/BackupManager.kt` | 可移植加密备份文件（PBKDF2 + AES-256-GCM，含条目/快照/主题）编码与解码 |\n| `data/EntryCodec.kt`、`data/EntryStore.kt` | 条目 JSON 编解码；EntryStore 现委托给 VaultRepository（保留原 API） |
 | `model/TotpEntry.kt` | 条目模型；`fingerprint()` 覆盖表盘展示的全部字段，`syncState` 派生 已同步 / 待推送 / 仅本机 |
 | `model/EntryFilter.kt` | 手机端搜索与筛选（纯函数）：按名称/账号/分类分词匹配 + 状态/分类过滤 |
 | `data/QrPayload.kt` | ZXing 本地解码二维码亮度平面 → otpauth URI → 新条目（watch=true、synced=""，未处理） |
 | `ui/QrScanner.kt` | 全屏扫码：CameraX Preview + ImageAnalysis（Y 平面按旋转角校正后解码），运行时申请 CAMERA |
 | `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
-| `data/AppLock.kt` | 应用锁：`PinCrypto`（PBKDF2-HMAC-SHA256 120k 轮、随机 16 字节盐、常量时间比较，纯 JVM 可单测）+ SharedPreferences 哈希存储；恢复代码（12 位无歧义字符，仅存归一化后 PBKDF2 哈希，`setPin` 时生成并返回一次） |\n| `data/ThemeStore.kt` + `ui/Theme.kt` | 4 套 `ThemeSpec`（暗夜/浅色/深海/森林）；`VelaPalette` 用 Compose State 支持运行时切换；`enableEdgeToEdge` 随深浅色更新系统栏图标 |
+| `data/AppLock.kt` | 应用锁门面 `AppLock`：`PinCrypto` 纯函数（PIN/恢复码校验、恢复码生成）委托 `VaultRepository`（PIN/恢复码/设备/生物识别包裹） |\n| `data/ThemeStore.kt` + `ui/Theme.kt` | 4 套 `ThemeSpec`（暗夜/浅色/深海/森林）；`VelaPalette` 用 Compose State 支持运行时切换；`enableEdgeToEdge` 随深浅色更新系统栏图标 |
 | `ui/CompanionScreen.kt` | 三个 Tab（验证码 / 手表 / 设置）、卡片列表与实时倒计时、推送状态机（全部 replace / 单条 merge / 清空） |
 | `ui/EntrySheet.kt` | 条目面板：实时预览、编辑全部字段、同步开关、单条推送、删除 |
-| `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen` 与设置页 `PinDialog`（设置 / 修改 / 关闭） |
+| `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen`（PIN 键盘 + 指纹/图案解锁按钮与自动系统验证）与设置页 `PinDialog`（设置 / 修改 / 关闭；12 槽位圆点、实时位数、单位数确认按钮） |
+| `ui/Biometric.kt` | `BiometricGate`：androidx BiometricPrompt 封装（`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`，API<30 用 `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`），开启绑定与解锁两种流程 | |
 | `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
 | `sync/WatchProtocol.kt` | 双向协议：`velaotp.query` / `velaotp.delete` 编码，`velaotp.state` 解析（手表条目规范化后与手机同规则计算指纹），`velaotp.state.chunk` 分片重组（`StateAssembler`） |
 | `sync/Reconcile.kt` | 读取手表后的对账（纯函数）：一致→已同步、同 id 不同内容→冲突、仅手表→可迁移、已推送但手表缺失→STALE→待推送、仅本机但手表仍有副本→提示 |

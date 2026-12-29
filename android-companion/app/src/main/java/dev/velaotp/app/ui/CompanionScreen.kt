@@ -8,6 +8,8 @@ import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1659,9 +1661,48 @@ private fun SettingsTab(
     onClearLocal: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     var lockEnabled by remember { mutableStateOf(lock.isEnabled()) }
+    var bioEnabled by remember { mutableStateOf(lock.biometricEnabled()) }
     var pinDialog by remember { mutableStateOf<PinMode?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+
+    fun toggleBiometric(want: Boolean) {
+        if (!want) {
+            lock.disableBiometric()
+            bioEnabled = false
+            Toast.makeText(context, "已关闭指纹 / 图案解锁", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val act = activity
+        if (act == null) {
+            Toast.makeText(context, "当前环境不支持系统身份验证", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (BiometricGate.canAuthenticate(context) != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(context, BiometricGate.unavailableMessage(context), Toast.LENGTH_LONG).show()
+            return
+        }
+        BiometricGate.promptEnable(act) { outcome ->
+            when (outcome) {
+                is BioOutcome.Success -> {
+                    if (lock.enableBiometric(outcome.cipher)) {
+                        bioEnabled = true
+                        Toast.makeText(context, "已开启指纹 / 图案解锁", Toast.LENGTH_SHORT).show()
+                    } else {
+                        bioEnabled = false
+                        Toast.makeText(context, "开启失败，请重试", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                BioOutcome.Invalidated -> {
+                    bioEnabled = false
+                    Toast.makeText(context, "本机密钥已失效，请重试", Toast.LENGTH_SHORT).show()
+                }
+                is BioOutcome.Failed -> Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                BioOutcome.Cancelled -> Unit
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1745,11 +1786,30 @@ private fun SettingsTab(
                         }
                         Text("›", style = body(18, VelaPalette.TextLo))
                     }
+                    Hairline()
+                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("指纹 / 图案解锁", style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium))
+                            Spacer(Modifier.height(3.dp))
+                            Text("通过系统指纹、锁屏图案或密码解锁，PIN 仍可用", style = body(12, VelaPalette.TextLo, lineHeight = 17))
+                        }
+                        Switch(
+                            checked = bioEnabled,
+                            onCheckedChange = { want -> toggleBiometric(want) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = VelaPalette.MintInk,
+                                checkedTrackColor = VelaPalette.Mint,
+                                uncheckedThumbColor = VelaPalette.TextMid,
+                                uncheckedTrackColor = VelaPalette.PanelHi,
+                                uncheckedBorderColor = VelaPalette.Hair
+                            )
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "PIN 参与加密本机数据；忘记可在锁屏页用恢复代码重置。",
+                "PIN 参与加密本机数据，忘记可在锁屏页用恢复代码重置。指纹 / 图案解锁仅在本机有效，更换指纹后需用 PIN 解锁并重新开启。",
                 style = body(12, VelaPalette.TextLo, lineHeight = 18)
             )
         }
@@ -1819,6 +1879,7 @@ private fun SettingsTab(
             onDone = {
                 pinDialog = null
                 lockEnabled = lock.isEnabled()
+                bioEnabled = lock.biometricEnabled()
                 val text = when (mode) {
                     PinMode.SETUP -> "应用锁已开启"
                     PinMode.CHANGE -> "PIN 已更新"
