@@ -71,7 +71,7 @@
 | `data/QrPayload.kt` | ZXing 本地解码二维码亮度平面 → otpauth URI → 新条目（watch=true、synced=""，未处理） |
 | `ui/QrScanner.kt` | 全屏扫码：CameraX Preview + ImageAnalysis（Y 平面按旋转角校正后解码），运行时申请 CAMERA |
 | `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
-| `data/AppLock.kt` | 应用锁门面 `AppLock`：`PinCrypto` 纯函数（PIN/恢复码校验、恢复码生成）委托 `VaultRepository`（PIN/恢复码/设备/生物识别包裹） |\n| `data/ThemeStore.kt` + `ui/Theme.kt` | 4 套 `ThemeSpec`（暗夜/浅色/深海/森林）；`VelaPalette` 用 Compose State 支持运行时切换；`enableEdgeToEdge` 随深浅色更新系统栏图标 |
+| `data/AppLock.kt` | 应用锁门面 `AppLock`：`PinCrypto` 纯函数（PIN/恢复码校验、恢复码生成）委托 `VaultRepository`（PIN/恢复码/设备/生物识别包裹） |\n| `data/ThemeStore.kt` + `ui/Theme.kt` | 10 套 `ThemeSpec`（浅色 4 + 深色 6），默认 `day` 浅色（未知 id 回退到默认）；`VelaPalette` 用 Compose State 支持运行时切换；`enableEdgeToEdge` 随深浅色更新系统栏图标；设置页仅一行入口，「主题」独立页两列预览网格（`ThemePage`） |
 | `ui/CompanionScreen.kt` | 三个 Tab（验证码 / 手表 / 设置）、卡片列表与实时倒计时、推送状态机（全部 replace / 单条 merge / 清空） |
 | `ui/EntrySheet.kt` | 条目面板：实时预览、编辑全部字段、同步开关、单条推送、删除 |
 | `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen`（PIN 键盘 + 指纹/图案解锁按钮与自动系统验证）与设置页 `PinDialog`（设置 / 修改 / 关闭；12 槽位圆点、实时位数、单位数确认按钮） |

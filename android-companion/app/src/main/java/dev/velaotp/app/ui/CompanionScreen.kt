@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
@@ -21,10 +22,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -66,7 +66,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -101,7 +104,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.7.0"
+private const val APP_VERSION = "v0.8.1"
 
 enum class CompanionTab(val label: String) {
     PHONE("验证码"),
@@ -786,7 +789,6 @@ private fun TabIcon(tab: CompanionTab, tint: Color, bg: Color, iconSize: android
 // Tab 1: phone view (the phone's own entries)
 // ---------------------------------------------------------------------------------------------
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhoneTab(
     entries: List<TotpEntry>,
@@ -852,25 +854,23 @@ private fun PhoneTab(
                 Spacer(Modifier.height(10.dp))
             }
             item {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip("全部", entries.size, statusFilter == null, VelaPalette.Mint) { statusFilter = null }
-                    FilterChip("未处理", unhandledCount, statusFilter == SyncState.UNHANDLED, VelaPalette.Sky) { statusFilter = if (statusFilter == SyncState.UNHANDLED) null else SyncState.UNHANDLED }
-                    FilterChip("已同步", syncedCount, statusFilter == SyncState.SYNCED, VelaPalette.Mint) { statusFilter = if (statusFilter == SyncState.SYNCED) null else SyncState.SYNCED }
-                    FilterChip("待推送", pendingCount, statusFilter == SyncState.PENDING, VelaPalette.Amber) { statusFilter = if (statusFilter == SyncState.PENDING) null else SyncState.PENDING }
-                    FilterChip("仅本机", localCount, statusFilter == SyncState.LOCAL_ONLY, VelaPalette.TextMid) { statusFilter = if (statusFilter == SyncState.LOCAL_ONLY) null else SyncState.LOCAL_ONLY }
-                }
+                StatusSegments(
+                    all = entries.size,
+                    unhandled = unhandledCount,
+                    synced = syncedCount,
+                    pending = pendingCount,
+                    local = localCount,
+                    selected = statusFilter,
+                    onSelect = { statusFilter = it }
+                )
             }
             if (categories.size > 1) {
                 item {
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         CategoryChip("全部分类", categoryFilter == null) { categoryFilter = null }
                         categories.forEach { cat ->
@@ -947,34 +947,90 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
     }
 }
 
+/** Single-row segmented status filter; counts sit under each label so five segments always fit. */
 @Composable
-private fun FilterChip(label: String, count: Int, active: Boolean, activeColor: Color, onClick: () -> Unit) {
+private fun StatusSegments(
+    all: Int,
+    unhandled: Int,
+    synced: Int,
+    pending: Int,
+    local: Int,
+    selected: SyncState?,
+    onSelect: (SyncState?) -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
-        border = BorderStroke(1.dp, if (active) activeColor.copy(alpha = 0.7f) else VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
+        color = VelaPalette.Panel,
+        border = BorderStroke(1.dp, VelaPalette.Hair),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = body(13, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal))
-            Spacer(Modifier.width(5.dp))
-            Text(count.toString(), style = mono(11, if (active) activeColor else VelaPalette.TextLo))
+        Row(modifier = Modifier.padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusSegment("全部", all, selected == null, VelaPalette.Mint) { onSelect(null) }
+            StatusSegment("未处理", unhandled, selected == SyncState.UNHANDLED, VelaPalette.Sky) {
+                onSelect(if (selected == SyncState.UNHANDLED) null else SyncState.UNHANDLED)
+            }
+            StatusSegment("已同步", synced, selected == SyncState.SYNCED, VelaPalette.Mint) {
+                onSelect(if (selected == SyncState.SYNCED) null else SyncState.SYNCED)
+            }
+            StatusSegment("待推送", pending, selected == SyncState.PENDING, VelaPalette.Amber) {
+                onSelect(if (selected == SyncState.PENDING) null else SyncState.PENDING)
+            }
+            StatusSegment("仅本机", local, selected == SyncState.LOCAL_ONLY, VelaPalette.TextMid) {
+                onSelect(if (selected == SyncState.LOCAL_ONLY) null else SyncState.LOCAL_ONLY)
+            }
         }
+    }
+}
+
+@Composable
+private fun RowScope.StatusSegment(label: String, count: Int, active: Boolean, accent: Color, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) VelaPalette.Mint else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            label,
+            style = body(
+                12,
+                if (active) VelaPalette.MintInk else VelaPalette.TextMid,
+                weight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                lineHeight = 15
+            ),
+            maxLines = 1
+        )
+        Text(
+            count.toString(),
+            style = TextStyle(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active) VelaPalette.MintInk.copy(alpha = 0.72f) else accent
+            ),
+            maxLines = 1
+        )
     }
 }
 
 @Composable
 private fun CategoryChip(label: String, active: Boolean, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
-        border = BorderStroke(1.dp, if (active) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick)
+        shape = RoundedCornerShape(percent = 50),
+        color = if (active) VelaPalette.Mint.copy(alpha = 0.14f) else VelaPalette.Panel,
+        border = BorderStroke(1.dp, if (active) VelaPalette.Mint.copy(alpha = 0.55f) else VelaPalette.Hair),
+        modifier = Modifier.clip(RoundedCornerShape(percent = 50)).clickable(onClick = onClick)
     ) {
         Text(
             label,
-            style = body(12, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal),
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            style = body(12, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal, lineHeight = 15),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            maxLines = 1
         )
     }
 }
@@ -1651,7 +1707,6 @@ private fun PushAllButton(enabled: Boolean, count: Int, onClick: () -> Unit) {
 // Tab 3: settings
 // ---------------------------------------------------------------------------------------------
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsTab(
     lock: AppLock,
@@ -1666,6 +1721,7 @@ private fun SettingsTab(
     var bioEnabled by remember { mutableStateOf(lock.biometricEnabled()) }
     var pinDialog by remember { mutableStateOf<PinMode?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var themePage by remember { mutableStateOf(false) }
 
     fun toggleBiometric(want: Boolean) {
         if (!want) {
@@ -1704,6 +1760,12 @@ private fun SettingsTab(
         }
     }
 
+    if (themePage) {
+        BackHandler { themePage = false }
+        ThemePage(onBack = { themePage = false })
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp)
@@ -1712,35 +1774,23 @@ private fun SettingsTab(
 
         item {
             Spacer(Modifier.height(20.dp))
-            SectionLabel("主题")
+            SectionLabel("外观")
             Spacer(Modifier.height(8.dp))
-            Text("深色", style = body(12, VelaPalette.TextLo, weight = FontWeight.Medium))
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Themes.darkThemes.forEach { spec ->
-                    ThemeCard(spec = spec, selected = VelaPalette.currentId == spec.id) {
-                        ThemeStore.save(context, spec.id)
-                        VelaPalette.apply(spec)
+            SettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { themePage = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ThemeSwatch(VelaPalette.themeSpec)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("主题", style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium))
+                        Spacer(Modifier.height(2.dp))
+                        val groupLabel = if (VelaPalette.isDark) "深色" else "浅色"
+                        val themeSub = if (VelaPalette.currentLabel == groupLabel) "当前：${VelaPalette.currentLabel}" else "当前：${VelaPalette.currentLabel} · $groupLabel"
+                        Text(themeSub, style = body(12, VelaPalette.TextLo))
                     }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("浅色", style = body(12, VelaPalette.TextLo, weight = FontWeight.Medium))
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Themes.lightThemes.forEach { spec ->
-                    ThemeCard(spec = spec, selected = VelaPalette.currentId == spec.id) {
-                        ThemeStore.save(context, spec.id)
-                        VelaPalette.apply(spec)
-                    }
+                    Text("›", style = body(18, VelaPalette.TextLo))
                 }
             }
         }
@@ -1980,48 +2030,157 @@ private fun PassphraseDialog(
     }
 }
 
+/** Small palette chip: theme background + accent bar + surface dot. */
 @Composable
-private fun ThemeCard(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
-    Column(
+private fun ThemeSwatch(spec: ThemeSpec, size: Dp = 30.dp) {
+    Box(
         modifier = Modifier
-            .width(72.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (selected) VelaPalette.PanelHi else VelaPalette.Panel)
-            .border(1.dp, if (selected) VelaPalette.Mint else VelaPalette.Hair, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .size(size)
+            .clip(RoundedCornerShape(6.dp))
+            .background(spec.ink)
+            .border(1.dp, VelaPalette.Hair, RoundedCornerShape(6.dp))
     ) {
         Box(
             modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = size * 0.16f)
+                .width(size * 0.44f)
+                .height(size * 0.14f)
+                .clip(RoundedCornerShape(2.dp))
+                .background(spec.mint)
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = size * 0.14f)
+                .size(size * 0.24f)
+                .clip(CircleShape)
+                .background(spec.panel)
+        )
+    }
+}
+
+/** Dedicated theme picker page: two-column preview grid grouped by light / dark. */
+@Composable
+private fun ThemePage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("主题", style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
+                    Spacer(Modifier.height(4.dp))
+                    Text("点按即可预览并应用", style = body(13, VelaPalette.TextLo))
+                }
+                Surface(
+                    shape = RoundedCornerShape(percent = 50),
+                    color = VelaPalette.Panel,
+                    border = BorderStroke(1.dp, VelaPalette.Hair),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .clickable(onClick = onBack)
+                ) {
+                    Text(
+                        "返回",
+                        style = body(13, VelaPalette.TextMid, weight = FontWeight.Medium),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        listOf("浅色" to Themes.lightThemes, "深色" to Themes.darkThemes).forEach { (title, list) ->
+            item {
+                Spacer(Modifier.height(20.dp))
+                SectionLabel(title)
+                Spacer(Modifier.height(8.dp))
+            }
+            items(list.chunked(2)) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    row.forEach { spec ->
+                        ThemePreviewCard(
+                            spec = spec,
+                            selected = VelaPalette.currentId == spec.id,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            ThemeStore.save(context, spec.id)
+                            VelaPalette.apply(spec)
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePreviewCard(spec: ThemeSpec, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(VelaPalette.Panel)
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) VelaPalette.Mint else VelaPalette.Hair, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp)
+    ) {
+        // Miniature app preview rendered with the candidate palette itself.
+        Box(
+            modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .height(64.dp)
+                .clip(RoundedCornerShape(5.dp))
                 .background(spec.ink)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 8.dp)
-                    .width(24.dp)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(spec.mint)
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 8.dp)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(spec.panel)
-            )
+            Column(modifier = Modifier.fillMaxSize().padding(9.dp)) {
+                Box(Modifier.width(46.dp).height(5.dp).clip(RoundedCornerShape(2.dp)).background(spec.panel))
+                Spacer(Modifier.height(7.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(38.dp).height(9.dp).clip(RoundedCornerShape(2.dp)).background(spec.mint))
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(spec.coral))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.weight(1f).height(15.dp).clip(RoundedCornerShape(3.dp)).background(spec.panel))
+                    Box(Modifier.weight(1f).height(15.dp).clip(RoundedCornerShape(3.dp)).background(spec.panel))
+                    Box(Modifier.weight(1f).height(15.dp).clip(RoundedCornerShape(3.dp)).background(spec.panelHi))
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            spec.label,
-            style = body(12, if (selected) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        )
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                spec.label,
+                style = body(14, if (selected) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            if (selected) {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    drawCircle(VelaPalette.Mint)
+                    val w = size.width
+                    val h = size.height
+                    val check = Path().apply {
+                        moveTo(w * 0.28f, h * 0.52f)
+                        lineTo(w * 0.44f, h * 0.68f)
+                        lineTo(w * 0.73f, h * 0.34f)
+                    }
+                    drawPath(check, VelaPalette.MintInk, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            } else {
+                Text(if (spec.dark) "深色" else "浅色", style = body(11, VelaPalette.TextLo))
+            }
+        }
     }
 }
 

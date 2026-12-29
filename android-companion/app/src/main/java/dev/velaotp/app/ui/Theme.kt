@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import dev.velaotp.app.data.ThemeStore
 
 /** A complete palette. `dark` also drives system bar icon colour and the settings grouping. */
 data class ThemeSpec(
@@ -104,7 +105,8 @@ object Themes {
         )
     )
 
-    fun byId(id: String?): ThemeSpec = all.firstOrNull { it.id == id } ?: all.first()
+    /** Unknown / missing ids fall back to the default light theme. */
+    fun byId(id: String?): ThemeSpec = all.firstOrNull { it.id == id } ?: all.firstOrNull { it.id == ThemeStore.DEFAULT_ID } ?: all.first()
     val darkThemes: List<ThemeSpec> get() = all.filter { it.dark }
     val lightThemes: List<ThemeSpec> get() = all.filter { !it.dark }
 }
@@ -114,9 +116,9 @@ object Themes {
  * `VelaPalette.Panel` etc. recompose automatically when [apply] switches the theme.
  */
 object VelaPalette {
-    private var spec by mutableStateOf(Themes.all.first())
+    private var spec by mutableStateOf(Themes.byId(ThemeStore.DEFAULT_ID))
 
-    var isDark by mutableStateOf(true)
+    var isDark by mutableStateOf(Themes.byId(ThemeStore.DEFAULT_ID).dark)
         private set
 
     val themeSpec: ThemeSpec get() = spec

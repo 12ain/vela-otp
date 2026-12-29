@@ -4,6 +4,8 @@ import android.content.Context
 
 /** Persists the selected UI theme id in the app database (migrates the old prefs value once). */
 object ThemeStore {
+    /** Light theme used for fresh installs and as the fallback for unknown theme ids. */
+    const val DEFAULT_ID = "day"
     private const val KV_THEME = "theme"
     private const val LEGACY_PREFS = "velaotp_ui"
 
@@ -16,7 +18,7 @@ object ThemeStore {
             context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
             return legacy
         }
-        return "ink"
+        return DEFAULT_ID
     }
 
     fun save(context: Context, id: String) {
