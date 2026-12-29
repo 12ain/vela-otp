@@ -3,8 +3,11 @@
     <div class="top">
       <div class="title-row">
         <text class="title" style="font-size: {{ fs.title }}px">验证码</text>
-        <div class="pill" onclick="openSettings">
-          <text class="pill-text" style="font-size: {{ fs.pill }}px">设置</text>
+        <div class="title-right">
+          <text class="tick" if="{{ tickText !== '' }}" style="font-size: {{ fs.tick }}px; color: {{ tickWarn ? '#f59e0b' : '#2dd4bf' }}; width: 108px; text-align: right;">{{ tickText }}</text>
+          <div class="pill" onclick="openSettings">
+            <text class="pill-text" style="font-size: {{ fs.pill }}px">设置</text>
+          </div>
         </div>
       </div>
       <text class="sub" style="font-size: {{ fs.sub }}px">{{ subline }}</text>
@@ -16,18 +19,14 @@
     </div>
 
     <list class="list" if="{{ rows.length > 0 }}">
-      <list-item for="{{ rows }}" class="row" style="height: {{ $item.h }}px" onclick="onRow($item)">
+      <list-item for="{{ rows }}" type="{{ $item.kind }}" class="row" style="height: {{ $item.h }}px" onclick="onRow($item)">
         <text class="section" if="{{ $item.kind === 'header' }}" style="font-size: {{ fs.section }}px">{{ $item.text }}</text>
         <div class="card" if="{{ $item.kind === 'item' }}">
           <div class="card-left">
             <text class="issuer" style="font-size: {{ fs.issuer }}px">{{ $item.issuer }}</text>
             <text class="account" if="{{ $item.sub !== '' }}" style="font-size: {{ fs.account }}px">{{ $item.sub }}</text>
           </div>
-          <div class="card-right">
-            <text class="code" style="font-size: {{ fs.code }}px">{{ $item.code }}</text>
-            <text class="remain" if="{{ !$item.expiring }}" style="font-size: {{ fs.remain }}px">{{ $item.remainText }}</text>
-            <text class="remain remain-warn" if="{{ $item.expiring }}" style="font-size: {{ fs.remain }}px">{{ $item.remainText }}</text>
-          </div>
+          <text class="code" style="font-size: {{ fs.code }}px; color: {{ $item.color }}">{{ $item.code }}</text>
         </div>
       </list-item>
     </list>
@@ -48,12 +47,16 @@ export default {
     rows: [],
     subline: '',
     notice: '',
+    tickText: '',
+    tickWarn: false,
     recentIds: [],
     timer: null,
     alive: false,
     codeCache: null,
     lastSec: 0,
-    fs: { title: 33, pill: 20, sub: 18, emptyTitle: 26, emptyCopy: 19, section: 18, issuer: 25, account: 18, code: 35, remain: 17 }
+    lastSig: '',
+    items: [],
+    fs: { title: 33, pill: 20, sub: 18, tick: 16, emptyTitle: 26, emptyCopy: 19, section: 18, issuer: 25, account: 18, code: 35 }
   },
 
   onShow() {
@@ -63,6 +66,7 @@ export default {
     }
     session.touch()
     this.alive = true
+    this.lastSig = ''
     this.refreshFont()
     this.notice = session.popNotice()
     sync.attach((evt) => {
@@ -70,10 +74,10 @@ export default {
     })
     store.getRecent((recent) => {
       this.recentIds = recent || []
-      this.refreshRows()
+      this.refreshRows(true)
     })
     this.refreshMeta()
-    this.refreshRows()
+    this.refreshRows(true)
     this.startTicker()
   },
 
@@ -99,15 +103,15 @@ export default {
       title: font.px(28, s),
       pill: font.px(17, s),
       sub: font.px(15, s),
+      tick: font.px(13, s),
       emptyTitle: font.px(22, s),
       emptyCopy: font.px(16, s),
-      section: font.px(15, s),
+      section: font.px(14, s),
       issuer: font.px(21, s),
       account: font.px(15, s),
-      code: font.px(30, s),
-      remain: font.px(14, s)
+      code: font.px(30, s)
     }
-    if (this.rows.length > 0) this.refreshRows()
+    if (this.items.length > 0) this.refreshRows(true)
   },
 
   onSyncEvent(evt) {
@@ -124,7 +128,7 @@ export default {
     store.getRecent((recent) => {
       this.recentIds = recent || []
       this.refreshMeta()
-      this.refreshRows()
+      this.refreshRows(true)
     })
   },
 
@@ -153,20 +157,45 @@ export default {
     return (hh < 10 ? '0' + hh : '' + hh) + ':' + (mm < 10 ? '0' + mm : '' + mm)
   },
 
-  refreshRows() {
-    const items = session.getItems()
-    const sections = state.buildSections(items, this.recentIds)
-    const now = Date.now()
+  // Cheap per-second fingerprint of what the rows would display: 6-digit code + expiring flag of
+  // every item. cachedTokenState only recomputes HMAC when the time step rolls over, so this loop
+  // is pure arithmetic. The list is re-rendered only when this signature changes (once per 30s/60s
+  // period, plus the 5s expiring colour flip) instead of every second, which caused the scroll jank.
+  computeSig(now) {
+    const items = this.items
     if (!this.codeCache) this.codeCache = {}
     const cache = this.codeCache
+    let sig = ''
+    let minRemain = 999
+    for (let i = 0; i < items.length; i++) {
+      const st = totp.cachedTokenState(cache, items[i], now)
+      sig += st.code + (st.expiring ? '!' : ';')
+      if (st.remaining < minRemain) minRemain = st.remaining
+    }
+    return { sig: sig, minRemain: minRemain }
+  },
+
+  refreshRows(force) {
+    const items = session.getItems()
+    this.items = items
+    const now = Date.now()
+    const computed = this.computeSig(now)
+    const tick = computed.minRemain === 999 ? '' : computed.minRemain + 's 后刷新'
+    if (this.tickText !== tick) this.tickText = tick
+    const warn = computed.minRemain <= 5
+    if (this.tickWarn !== warn) this.tickWarn = warn
+    if (!force && computed.sig === this.lastSig) return
+    this.lastSig = computed.sig
+
+    const sections = state.buildSections(items, this.recentIds)
+    const cache = this.codeCache || {}
     const rows = []
 
     const pushItems = (title, list) => {
       if (!list || list.length === 0) return
-      rows.push({ kind: 'header', key: 'h-' + title, text: title, h: 38 })
+      rows.push({ kind: 'header', key: 'h-' + title, text: title, h: 36 })
       for (let i = 0; i < list.length; i++) {
         const item = list[i]
-        // HMAC is only recomputed when the 30s/60s step rolls over; every tick reuses it.
         const st = totp.cachedTokenState(cache, item, now)
         rows.push({
           kind: 'item',
@@ -175,9 +204,9 @@ export default {
           issuer: item.issuer,
           sub: item.account || '',
           code: st.grouped,
-          remainText: st.remaining + 's',
           expiring: st.expiring,
-          h: 96
+          color: st.expiring ? '#f59e0b' : '#ffffff',
+          h: 92
         })
       }
     }
@@ -207,12 +236,27 @@ export default {
         const sec = Math.floor(Date.now() / 1000)
         if (sec !== this.lastSec) {
           this.lastSec = sec
-          this.refreshRows()
+          this.tickStep()
         }
         schedule()
       }, wait)
     }
     schedule()
+  },
+
+  // Per-second step: updates the header countdown text only; touching this.rows happens solely
+  // when a code rolls over (see refreshRows), so scrolling is never interrupted by a re-render.
+  tickStep() {
+    if (!this.items || this.items.length === 0) {
+      if (this.tickText !== '') this.tickText = ''
+      return
+    }
+    const computed = this.computeSig(Date.now())
+    const tick = computed.minRemain === 999 ? '' : computed.minRemain + 's 后刷新'
+    if (this.tickText !== tick) this.tickText = tick
+    const warn = computed.minRemain <= 5
+    if (this.tickWarn !== warn) this.tickWarn = warn
+    if (computed.sig !== this.lastSig) this.refreshRows(true)
   },
 
   stopTicker() {
@@ -240,7 +284,8 @@ export default {
 .page {
   width: 100%;
   height: 100%;
-  padding: 18px 20px 6px 20px;
+  /* Rounded watch corners: keep the title row and cards clear of the bezel arc. */
+  padding: 34px 26px 12px 26px;
   flex-direction: column;
   background-color: #000000;
 }
@@ -248,7 +293,7 @@ export default {
 .top {
   width: 100%;
   flex-direction: column;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .title-row {
@@ -262,6 +307,19 @@ export default {
   font-size: 28px;
   color: #ffffff;
   font-weight: bold;
+}
+
+.title-right {
+  flex-direction: row;
+  align-items: center;
+}
+
+.tick {
+  margin-right: 8px;
+  width: 108px;
+  font-size: 14px;
+  color: #2dd4bf;
+  text-align: right;
 }
 
 .pill {
@@ -311,6 +369,7 @@ export default {
 .list {
   flex: 1;
   width: 100%;
+  padding-bottom: 10px;
 }
 
 .row {
@@ -319,10 +378,11 @@ export default {
 }
 
 .section {
-  margin-top: 8px;
-  margin-bottom: 6px;
-  font-size: 15px;
-  color: #8b95a5;
+  margin-top: 6px;
+  margin-bottom: 4px;
+  height: 24px;
+  font-size: 14px;
+  color: #7b8798;
 }
 
 .card {
@@ -331,7 +391,7 @@ export default {
   margin-bottom: 8px;
   padding: 0 18px;
   border-radius: 20px;
-  background-color: #16181d;
+  background-color: #141922;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -340,6 +400,7 @@ export default {
 .card-left {
   flex: 1;
   flex-direction: column;
+  margin-right: 10px;
 }
 
 .issuer {
@@ -358,26 +419,10 @@ export default {
   text-overflow: ellipsis;
 }
 
-.card-right {
-  flex-direction: column;
-  align-items: flex-end;
-}
-
 .code {
   font-size: 30px;
   color: #ffffff;
   font-weight: bold;
   text-align: right;
-}
-
-.remain {
-  margin-top: 2px;
-  font-size: 14px;
-  color: #8b95a5;
-  text-align: right;
-}
-
-.remain-warn {
-  color: #f59e0b;
 }
 </style>

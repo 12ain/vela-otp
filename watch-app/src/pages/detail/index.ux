@@ -230,7 +230,8 @@ export default {
 .page {
   width: 100%;
   height: 100%;
-  padding: 14px 22px 10px 22px;
+  /* Rounded bezel: keep the top bar buttons off the corner arc. */
+  padding: 30px 26px 12px 26px;
   flex-direction: column;
   background-color: #000000;
 }
@@ -242,7 +243,7 @@ export default {
 }
 
 .bar-btn {
-  height: 42px;
+  height: 44px;
   padding: 0 16px;
   border-radius: 21px;
   background-color: #171a20;
@@ -289,7 +290,7 @@ export default {
 }
 
 .code {
-  margin-top: 18px;
+  margin-top: 16px;
   font-size: 62px;
   color: #ffffff;
   font-weight: bold;

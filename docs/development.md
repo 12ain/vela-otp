@@ -113,6 +113,9 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 0.3.0 伴生端：Tab 栏（验证码/手表/设置）、条目面板编辑、`watch`/`synced` 同步状态、单条 merge 推送、应用锁（PBKDF2 120k）。真机验证锁屏/解锁/三页签，`adb` 脚本测试后记得删除 `shared_prefs/velaotp_lock.xml`。
 - 0.4.0（双向）：手表 0.3.0 新增 `velaotp.query`/`delete` 并以 `velaotp.state` 回传；手机 0.4.0 用 `MessageApi.addListener` 接收并渲染独立「手表」视图（对账、冲突、仅手表迁移）。**两端必须成对升级**：旧手表不会回应查询，旧手机忽略 state。Vela 模拟器无 `system.interconnect`，双向链路只能在真机验证：手机「手表」页点「读取手表」应提示「已读取手表 N 条」。
 - 注入演示数据做截图时，**先备份 `shared_prefs/velaotp_entries.xml` 再覆盖，结束后原样还原并校验哈希**；该文件同时存有快照键 `snapshot_at` / `snapshot_items`。
+- 0.3.2 手表端：列表滚动掉帧的主因是每秒 `this.rows = rows` 整表重建（Vela 对数组替换做全量 diff/布局）。现改为 `computeSig()` 生成「code+expiring」指纹，仅在与上次不同时重建 `rows`（每周期 1 次翻转 + 1 次 5s 变色，约 15 秒一次），每秒只更新标题旁固定宽度的「Ns 后刷新」文本（≤5s 变琥珀）。`<list-item type>` 帮助复用；`computeSig` 里的 `cachedTokenState` 在时间步内只做算术。
+- PIN 自动提交：锁屏原逻辑已在满位数调用 `submit()`，但在真机/模拟器上 KDF 阻塞 JS 线程期间界面无反馈，用户会误以为要按「确定」。现由 `autoSubmit()` 先把提示改为「正在验证…/正在保存…」、延后 50ms 再执行 `submit(pinArg)`，并加 `submitting` 防重入；`确定` 键在自动提交模式下调暗作为兜底。确认输入步骤也在达到首次长度时自动提交。
+- 圆角安全区：432×514 屏幕按表框弧度给 `.page` 增加顶部 ~30–34px、两侧 26–28px 内边距；Vela 下 `width:100%` 子元素会贴合内容宽度，卡片等保持 100% 即可（实测卡左右各留 26px）。
 - 0.5.0 编译变体：`assembleDebug`（可 `run-as` 注入调试数据，Compose 未优化、滚动偏慢）与 `assembleRelease`（同签名可覆盖安装、性能好，但不可 `run-as`）。改数据前先装 debug，验证完再装回 release。
 - 刷机/卸载会清空 `@system.storage`，手表 PIN 与条目库将丢失，需重新建库并推送。
 - 0.3.1 性能修复（实测数据来自 Vela 5 模拟器与真机 `dumpsys gfxinfo`）：

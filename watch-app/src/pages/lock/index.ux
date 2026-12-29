@@ -9,7 +9,7 @@
     <div class="pad">
       <div class="key" for="{{ keys }}" onclick="press($item)">
         <text class="key-text" if="{{ $item.length === 1 }}" style="font-size: {{ fs.key }}px">{{ $item }}</text>
-        <text class="key-text key-text-sm" if="{{ $item.length !== 1 }}" style="font-size: {{ fs.keySm }}px">{{ $item }}</text>
+        <text class="key-text key-text-sm" if="{{ $item.length !== 1 }}" style="font-size: {{ fs.keySm }}px; color: {{ ($item === '确定' && confirmDim) ? '#4b5563' : '#a3adbb' }}">{{ $item }}</text>
       </div>
     </div>
   </div>
@@ -23,6 +23,9 @@ import * as vault from '../../common/scripts/vault'
 import * as font from '../../common/scripts/font'
 
 // Modes: setup -> confirm_setup | unlock | verify_old -> new_pin -> confirm_new
+// Auto-submit: fixed-length modes (unlock / verify_old) submit as soon as the last digit lands;
+// the two confirmation steps submit once the repeat reaches the first PIN's length. The 确定 key
+// stays as a fallback and is dimmed when it is not needed.
 export default {
   private: {
     mode: 'unlock',
@@ -33,6 +36,8 @@ export default {
     errorText: '',
     pinLen: 6,
     ready: false,
+    submitting: false,
+    confirmDim: false,
     fs: { brand: 24, hint: 25, masked: 38, error: 19, key: 33, keySm: 22 },
     keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '删除', '0', '确定']
   },
@@ -43,12 +48,12 @@ export default {
     this.masked = ''
     this.errorText = ''
     this.ready = false
+    this.submitting = false
     this.refreshFont()
 
     const changing = session.consumePinChange()
     if (changing && session.isUnlocked()) {
-      this.mode = 'verify_old'
-      this.hint = '输入当前 PIN'
+      this.applyMode('verify_old')
       store.getPinLength((n) => {
         this.pinLen = n
         this.ready = true
@@ -59,18 +64,32 @@ export default {
     session.lock()
     store.isPinSet((isSet) => {
       if (isSet) {
-        this.mode = 'unlock'
-        this.hint = '输入 PIN 解锁'
+        this.applyMode('unlock')
         store.getPinLength((n) => {
           this.pinLen = n
           this.ready = true
         })
       } else {
-        this.mode = 'setup'
-        this.hint = '设置 6–12 位数字 PIN'
+        this.applyMode('setup')
         this.ready = true
       }
     })
+  },
+
+  hintFor(mode) {
+    if (mode === 'unlock') return '输入 PIN 解锁'
+    if (mode === 'setup') return '设置 6–12 位数字 PIN'
+    if (mode === 'confirm_setup') return '再次输入以确认'
+    if (mode === 'verify_old') return '输入当前 PIN'
+    if (mode === 'new_pin') return '设置新的 PIN（6–12 位）'
+    if (mode === 'confirm_new') return '再次输入新 PIN'
+    return ''
+  },
+
+  applyMode(mode) {
+    this.mode = mode
+    this.hint = this.hintFor(mode)
+    this.confirmDim = mode === 'unlock' || mode === 'verify_old'
   },
 
   refreshFont() {
@@ -98,108 +117,128 @@ export default {
   },
 
   press(key) {
-    if (!this.ready) return
+    if (!this.ready || this.submitting) return
     if (key === '删除') {
       this.input = this.input.slice(0, this.input.length - 1)
       this.syncMasked()
       return
     }
     if (key === '确定') {
-      this.submit()
+      this.submit(this.input)
       return
     }
     const fixedLength = this.mode === 'unlock' || this.mode === 'verify_old'
     const max = fixedLength ? this.pinLen : vault.PIN_MAX
     if (this.input.length >= max) return
-    this.input += key
+    const next = this.input + key
+    this.input = next
     this.errorText = ''
     this.syncMasked()
-    if (fixedLength && this.input.length === this.pinLen) this.submit()
+    if (fixedLength && next.length === this.pinLen) {
+      this.autoSubmit()
+    } else if ((this.mode === 'confirm_setup' || this.mode === 'confirm_new') &&
+      this.firstPin.length > 0 && next.length === this.firstPin.length) {
+      this.autoSubmit()
+    }
   },
 
-  submit() {
-    const pin = this.input
+  // Defers the KDF-bound submit by a tick so the hinted "正在验证…" state is painted first;
+  // otherwise the UI freezes on the last dot for the duration of the key derivation and users
+  // press 确定 assuming nothing happened.
+  autoSubmit() {
+    if (this.submitting) return
+    this.submitting = true
+    this.hint = (this.mode === 'unlock' || this.mode === 'verify_old') ? '正在验证…' : '正在保存…'
+    setTimeout(() => {
+      this.submit(this.input)
+    }, 50)
+  },
+
+  // Clears the input, restores the mode hint and shows `message` (or just stays put when empty).
+  resetWith(message) {
+    this.submitting = false
+    this.hint = this.hintFor(this.mode)
+    this.input = ''
+    this.syncMasked()
+    this.errorText = message || ''
+  },
+
+  submit(pinArg) {
+    const pin = pinArg === undefined ? this.input : pinArg
     if (this.mode === 'setup') {
       if (!vault.isValidPin(pin)) {
         this.errorText = 'PIN 需为 6–12 位数字'
         return
       }
       this.firstPin = pin
+      this.submitting = false
       this.input = ''
       this.syncMasked()
       this.errorText = ''
-      this.mode = 'confirm_setup'
-      this.hint = '再次输入以确认'
+      this.applyMode('confirm_setup')
       return
     }
 
     if (this.mode === 'confirm_setup') {
       if (pin !== this.firstPin) {
         this.firstPin = ''
-        this.input = ''
-        this.syncMasked()
-        this.mode = 'setup'
-        this.hint = '设置 6–12 位数字 PIN'
-        this.errorText = '两次输入不一致，请重新设置'
+        this.applyMode('setup')
+        this.resetWith('两次输入不一致，请重新设置')
         return
       }
+      this.submitting = true
       store.createVault(pin, (res) => {
         if (res.ok) {
           session.setNotice('PIN 已设置，请从手机端推送验证码')
           router.replace({ uri: '/pages/index' })
         } else {
-          this.input = ''
-          this.syncMasked()
-          this.errorText = res.reason === 'storage_error' ? '存储写入失败，请重试' : '创建失败，请重试'
+          this.resetWith(res.reason === 'storage_error' ? '存储写入失败，请重试' : '创建失败，请重试')
         }
       })
       return
     }
 
     if (this.mode === 'unlock') {
+      this.submitting = true
       store.unlock(pin, (res) => {
         if (res.ok) {
           router.replace({ uri: '/pages/index' })
           return
         }
-        this.input = ''
-        this.syncMasked()
         if (res.wiped) {
-          this.mode = 'setup'
           this.firstPin = ''
-          this.hint = '设置 6–12 位数字 PIN'
-          this.errorText = '连续错误 5 次，数据已清空'
+          this.applyMode('setup')
+          this.resetWith('连续错误 5 次，数据已清空')
           return
         }
         if (res.reason === 'novault' || res.reason === 'malformed') {
-          this.errorText = '本地数据异常，请重新设置 PIN'
+          this.resetWith('本地数据异常，请重新设置 PIN')
           return
         }
-        this.errorText = 'PIN 错误，还可尝试 ' + res.remaining + ' 次'
+        this.resetWith('PIN 错误，还可尝试 ' + res.remaining + ' 次')
       })
       return
     }
 
     if (this.mode === 'verify_old') {
+      this.submitting = true
       store.unlock(pin, (res) => {
         if (res.ok) {
+          this.submitting = false
           this.input = ''
           this.syncMasked()
           this.errorText = ''
-          this.mode = 'new_pin'
-          this.hint = '设置新的 PIN（6–12 位）'
-          return
-        }
-        this.input = ''
-        this.syncMasked()
-        if (res.wiped) {
-          this.mode = 'setup'
           this.firstPin = ''
-          this.hint = '设置 6–12 位数字 PIN'
-          this.errorText = '连续错误 5 次，数据已清空'
+          this.applyMode('new_pin')
           return
         }
-        this.errorText = 'PIN 错误，还可尝试 ' + res.remaining + ' 次'
+        if (res.wiped) {
+          this.firstPin = ''
+          this.applyMode('setup')
+          this.resetWith('连续错误 5 次，数据已清空')
+          return
+        }
+        this.resetWith('PIN 错误，还可尝试 ' + res.remaining + ' 次')
       })
       return
     }
@@ -210,32 +249,28 @@ export default {
         return
       }
       this.firstPin = pin
+      this.submitting = false
       this.input = ''
       this.syncMasked()
       this.errorText = ''
-      this.mode = 'confirm_new'
-      this.hint = '再次输入新 PIN'
+      this.applyMode('confirm_new')
       return
     }
 
     if (this.mode === 'confirm_new') {
       if (pin !== this.firstPin) {
         this.firstPin = ''
-        this.input = ''
-        this.syncMasked()
-        this.mode = 'new_pin'
-        this.hint = '设置新的 PIN（6–12 位）'
-        this.errorText = '两次输入不一致，请重新设置'
+        this.applyMode('new_pin')
+        this.resetWith('两次输入不一致，请重新设置')
         return
       }
+      this.submitting = true
       store.changePin(pin, (res) => {
         if (res.ok) {
           session.setNotice('PIN 已更新')
           router.back()
         } else {
-          this.input = ''
-          this.syncMasked()
-          this.errorText = '修改失败：' + (res.reason || '未知错误')
+          this.resetWith('修改失败：' + (res.reason || '未知错误'))
         }
       })
     }
@@ -247,7 +282,8 @@ export default {
 .page {
   width: 100%;
   height: 100%;
-  padding: 16px 24px 10px 24px;
+  /* Extra top/side padding keeps the header clear of the round watch bezel. */
+  padding: 30px 28px 12px 28px;
   flex-direction: column;
   align-items: center;
   background-color: #000000;
@@ -255,7 +291,7 @@ export default {
 
 .head {
   width: 100%;
-  height: 150px;
+  height: 142px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -294,15 +330,15 @@ export default {
 }
 
 .pad {
-  width: 384px;
+  width: 372px;
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: space-between;
 }
 
 .key {
-  width: 120px;
-  height: 60px;
+  width: 116px;
+  height: 58px;
   margin-bottom: 8px;
   border-radius: 16px;
   background-color: #171a20;
