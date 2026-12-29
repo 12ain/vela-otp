@@ -77,14 +77,38 @@
 - 其他可能的 `lastSyncError` 值：`unsupported_version`、`missing_items`、`bad_mode`、`bad_json`、
   `payload_too_large`、`too_many_items`、`storage_error`。
 
-## 5. 伴生端的推送模式
+## 5. 双向链路（0.3.0 手表 + 0.4.0 手机）
+
+手机 → 手表（xms `sendMessage`）新增两种消息；手表 → 手机（`interconnect` `connect.send`）新增一种：
+
+| 类型 | 方向 | 字段 | 行为 |
+|---|---|---|---|
+| `velaotp.query` | 手机 → 手表 | `requestId` | 只读：手表回 `velaotp.state`。不修改 `lastSyncError`；锁定时也回复（`locked:true`，不含条目） |
+| `velaotp.delete` | 手机 → 手表 | `requestId`, `ids[]` | 解锁后按 id 删除并落盘，随后回 `velaotp.state`；失败时记录 `storage_error` 并仍回 state |
+| `velaotp.state` | 手表 → 手机 | `requestId`, `locked`, `items[]`, `meta{lastSyncAt,lastSyncError}` | 手机保存为手表视图快照（`snapshot_at` / `snapshot_items`），执行对账并刷新「手表」页 |
+
+兼容性：旧版手表（≤0.2.0）把 `query` / `delete` 当未知类型忽略——手机 8 秒超时并提示升级；旧版手机忽略 `velaotp.state`。
+`velaotp.state` 一次携带全部条目（明文，与 BLE 载荷同信任域），条目多时消息较大，实测 13 条约 3 KB。
+
+对账规则（`Reconcile.merge`）：
+
+| 手机 | 手表 | 结果 |
+|---|---|---|
+| 有，watch=true | 同 id 且指纹相同 | 手机条目记为已同步 |
+| 有，watch=true | 同 id 但指纹不同 | **冲突**：提供 保留手机（→ 待推送）/ 采用手表（→ 已同步）/ 从手表移除（→ 仅本机） |
+| 无 | 有 | **仅手表**：可迁移到手机（迁移后为已同步）或从手表删除 |
+| 有，已推送过（synced 非空且非 STALE） | 无 | `synced = "stale"` → 待推送（漂移修复） |
+| 有，watch=false（仅本机） | 仍有副本 | 提示；下次「推送全部」从手表移除 |
+| 有，从未推送 | 无 | 保持未处理 |
+
+## 6. 伴生端的推送模式
 
 - **推送全部**：`mode: "replace"`，`items` 只包含勾选「同步到手表」的条目；手表端以该列表整体替换（手机上删除或改为「仅本机」的条目随之从手表移除）。
 - **推送此条**：`mode: "merge"`，`items` 只含 1 条；只新增或更新该 id，不影响手表上其它条目。
 - **清空手表**：`velaotp.clear`（`includePin: false`）。
 - 成功送达后伴生端才把对应条目的内容指纹写入本地 `synced`；`watch`、`synced` 是手机侧字段，不会出现在载荷里。
 
-## 6. 兼容性约定
+## 7. 兼容性约定
 
 - 新增可选字段不升版本；删除字段、改变既有字段语义必须升 `version`。
 - 手表端实现见 `watch-app/src/common/scripts/protocol.js`，测试见 `watch-app/test/run.mjs`。

@@ -13,6 +13,14 @@ interface WatchTransport {
 
     /** callback(success, human readable message) — may be invoked on a background thread. */
     fun send(context: Context, payload: String, callback: (Boolean, String) -> Unit)
+
+    /** True when the channel can also receive messages sent by the watch (velaotp.state). */
+    val canReceive: Boolean get() = false
+
+    /** Starts listening for watch messages; no-op for send-only channels. */
+    fun startListening(context: Context, onMessage: (String) -> Unit, onError: (String) -> Unit) {}
+
+    fun stopListening(context: Context) {}
 }
 
 /**

@@ -66,6 +66,33 @@ function notify(payload) {
   if (listener) listener(payload || {})
 }
 
+// Sends a message back to the phone app (watch -> phone direction of interconnect).
+function reply(message) {
+  const conn = getConnection()
+  if (!conn || typeof conn.send !== 'function') return false
+  try {
+    conn.send({
+      data: JSON.stringify(message),
+      fail: function () {}
+    })
+    return true
+  } catch (error) {
+    return false
+  }
+}
+
+// Answers a velaotp.query / velaotp.delete with the vault's current content (velaotp.state).
+// Locked vaults only disclose the flag so the phone can prompt the user to unlock.
+function replyState(requestId, locked) {
+  if (locked) {
+    reply(protocol.buildStateMessage([], {}, requestId, true))
+    return
+  }
+  store.loadMeta(function (meta) {
+    reply(protocol.buildStateMessage(session.getItems(), meta, requestId, false))
+  })
+}
+
 function handleMessage(raw) {
   const message = protocol.parseMessage(extractPayload(raw))
   if (message.type === 'unknown') return
@@ -74,8 +101,24 @@ function handleMessage(raw) {
     notify({ error: message.reason })
     return
   }
+  if (message.type === 'query') {
+    // Read-only: never touches lastSyncError, works whether locked or not.
+    replyState(message.requestId, !session.isUnlocked())
+    return
+  }
   if (!session.isUnlocked()) {
     store.recordSyncError('locked')
+    return
+  }
+  if (message.type === 'delete') {
+    const result = protocol.applyDelete(session.getItems(), message.ids)
+    store.updateItems(result.items, function (ok) {
+      if (!ok) {
+        store.recordSyncError('storage_error')
+        notify({ error: 'storage_error' })
+      }
+      replyState(message.requestId, false)
+    })
     return
   }
   if (message.type === 'clear') {

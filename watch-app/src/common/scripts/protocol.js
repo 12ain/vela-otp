@@ -77,6 +77,25 @@ export function parseMessage(input) {
       includePin: msg.includePin === true
     }
   }
+  if (msg.type === 'velaotp.query') {
+    if (msg.version !== PROTOCOL_VERSION) return { type: 'invalid', reason: 'unsupported_version' }
+    return {
+      type: 'query',
+      requestId: clip(msg.requestId, 40),
+      sentAt: Number(msg.sentAt) || 0
+    }
+  }
+  if (msg.type === 'velaotp.delete') {
+    if (msg.version !== PROTOCOL_VERSION) return { type: 'invalid', reason: 'unsupported_version' }
+    if (!Array.isArray(msg.ids)) return { type: 'invalid', reason: 'missing_items' }
+    if (msg.ids.length > MAX_ITEMS) return { type: 'invalid', reason: 'too_many_items' }
+    return {
+      type: 'delete',
+      requestId: clip(msg.requestId, 40),
+      ids: msg.ids.map(function (v) { return String(v) }),
+      sentAt: Number(msg.sentAt) || 0
+    }
+  }
   if (msg.type !== 'velaotp.sync') return { type: 'unknown' }
   if (msg.version !== PROTOCOL_VERSION) return { type: 'invalid', reason: 'unsupported_version' }
   if (!Array.isArray(msg.items)) return { type: 'invalid', reason: 'missing_items' }
@@ -144,4 +163,33 @@ export function applySync(current, payload) {
     items = incoming
   }
   return { items: items, accepted: incoming.length, skipped: skipped }
+}
+
+// Removes the given ids from the vault (phone-initiated delete of a single entry in the watch
+// view). Unknown ids are ignored. Returns { items, removed }.
+export function applyDelete(current, ids) {
+  const drop = {}
+  for (let i = 0; i < ids.length; i++) drop[String(ids[i])] = true
+  const kept = []
+  let removed = 0
+  const list = current || []
+  for (let i = 0; i < list.length; i++) {
+    if (drop[list[i].id]) removed++
+    else kept.push(list[i])
+  }
+  return { items: kept, removed: removed }
+}
+
+// Message the watch sends back over interconnect so the phone can render the watch view
+// (docs/protocol.md). When the vault is locked no items are disclosed, only the flag.
+export function buildStateMessage(items, meta, requestId, locked) {
+  return {
+    type: 'velaotp.state',
+    version: PROTOCOL_VERSION,
+    sentAt: Date.now(),
+    requestId: String(requestId || ''),
+    locked: locked === true,
+    items: locked === true ? [] : (items || []),
+    meta: meta || {}
+  }
 }

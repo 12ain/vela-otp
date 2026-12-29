@@ -6,16 +6,18 @@ import java.security.MessageDigest
 enum class SyncState {
     /** Watch copy matches the local content. */
     SYNCED,
-    /** New entry, edited since last push, or never pushed. */
+    /** Edited after last push, or the watch lost the copy (drift): needs pushing again. */
     PENDING,
-    /** Excluded from watch sync on purpose (watch = false). */
+    /** Freshly imported / never pushed. Default for untouched data. */
+    UNHANDLED,
+    /** Deliberately excluded from watch sync by the user. */
     LOCAL_ONLY
 }
 
 /**
  * A TOTP entry. [watch] and [synced] are phone-side bookkeeping only: SyncPayload never encodes them.
- * [syncState] compares the current [fingerprint] with the fingerprint captured at the last successful
- * push, so editing any field the watch displays turns the entry back into PENDING without extra flags.
+ * [syncState] is derived from [fingerprint] so editing any field the watch displays turns a synced
+ * entry back into PENDING without extra flags.
  */
 data class TotpEntry(
     val id: String,
@@ -27,15 +29,19 @@ data class TotpEntry(
     val period: Int = 30,
     val category: String = "默认",
     val pinned: Boolean = false,
-    /** Include this entry when pushing all entries to the watch. */
+    /** Include this entry in watch sync. Only an explicit user choice turns it false (LOCAL_ONLY). */
     val watch: Boolean = true,
-    /** Fingerprint at the time of the last successful push, or "" when never pushed. */
+    /**
+     * Fingerprint of this entry at the last successful push; "" when never pushed;
+     * [STALE] when the watch was found to be missing a copy that had been pushed before.
+     */
     val synced: String = ""
 ) {
     val syncState: SyncState
         get() = when {
             !watch -> SyncState.LOCAL_ONLY
-            synced.isNotEmpty() && synced == fingerprint() -> SyncState.SYNCED
+            synced.isEmpty() -> SyncState.UNHANDLED
+            synced == fingerprint() -> SyncState.SYNCED
             else -> SyncState.PENDING
         }
 
@@ -45,4 +51,12 @@ data class TotpEntry(
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }.take(16)
     }
+
+    companion object {
+        /** Marker stored in [synced] when a pushed entry disappeared from the watch (drift). */
+        const val STALE = "stale"
+    }
 }
+
+/** What the phone last read from the watch through velaotp.query. */
+data class WatchSnapshot(val items: List<TotpEntry>, val pulledAt: Long)

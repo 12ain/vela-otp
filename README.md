@@ -32,7 +32,8 @@ vela-otp/
 | 锁定策略 | 打开即要求 PIN；退到后台立即上锁；连续输错 5 次清空本地数据 |
 | 检索 | 置顶收藏 → 最近使用 → 全部列表（按分类分组） |
 | 手机端本机算码 | 伴生端用 `javax.crypto` 实现同一套 RFC 6238 TOTP：卡片列表实时出码、倒计时条；点卡片进入条目面板，实时预览、复制（Android 13+ 标记为敏感剪贴板内容） |
-| 同步 | 三个 Tab：验证码 / 手表 / 设置。「手表」页可选通道、看已同步 / 待推送 / 仅本机统计、推送全部（replace）；条目面板可编辑、删除、开关「同步到手表」、单条推送（merge）。推送成功后才记为已同步，改任一字段自动回到「待推送」 |
+| 同步 | 三个 Tab：手机端 / 手表 / 设置。手机端视图只展示手机自己的条目；手表视图是独立数据视图，通过 `velaotp.query` 直读手表库（`velaotp.state` 回传），显示与手机端的一致 / 冲突 / 仅手表条目，支持冲突三选（保留手机 / 采用手表 / 从手表移除）、仅手表条目迁移到手机、以及从手表删除。「手表」页可选通道、看已同步 / 待推送 / 仅本机统计、推送全部（replace）；条目面板可编辑、删除、开关「同步到手表」、单条推送（merge）。推送成功后才记为已同步，改任一字段自动回到「待推送」 |
+| 状态模型 | 每条手机端条目四态：**未处理**（默认，导入后未操作，冷蓝）、**已同步**（薄荷）、**待推送**（编辑或漂移后，琥珀）、**仅本机**（用户在详情页明确选择不同步，灰）。只有明确选「仅本机」才不随同步；详情页只读，编辑必须点「编辑」按钮 |
 | 应用锁 | 设置页可开启启动 PIN（6–12 位数字，PBKDF2-HMAC-SHA256 120k 轮加盐哈希，仅存哈希；离开超过 1 分钟返回需重新解锁） |
 | 手表存储 | 条目库分块写入 `@system.storage`（每块 1500 字符 + 块计数），旧单键库可读并自动迁移；写入失败会显示平台错误码 |
 | 字体大小 | 应用内「标准（1.18，默认）/ 大（1.36）/ 超大（1.5）」三档（Vela 未暴露系统字号 API，见 docs/development.md） |
@@ -62,16 +63,16 @@ python3 tools/bw2otpauth.py --help
 cd android-companion && ./gradlew assembleDebug
 ```
 
-## 当前状态（手表端 0.2.0 / 手机端 0.3.0）
+## 当前状态（手表端 0.3.0 / 手机端 0.4.0）
 
 本机已验证：
 
 | 检查 | 结果 |
 |---|---|
-| 手表端算法/协议/存储 `cd watch-app && node test/run.mjs` | 26 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证 + 4 项模拟 storage 分块测试） |
+| 手表端算法/协议/存储 `cd watch-app && node test/run.mjs` | 32 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证 + 4 项模拟 storage 分块测试 + query/delete/state 协议 3 项） |
 | 转换工具 `python3 -m unittest discover -s tests` | 16 项通过 |
 | 手表端构建 `npm run build`（aiot-toolkit 2.0.5） | 通过，产出 `dist/dev.velaotp.app.debug.0.1.0.rpk` |
-| 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 36 项单测通过（含 9 项 RFC 6238 TOTP 向量、4 项 PIN 哈希、6 项同步状态），产出 Debug APK |
+| 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 45 项单测通过（含 9 项 RFC 6238 TOTP 向量、4 项 PIN 哈希、6 项同步状态、5 项对账、4 项双向协议编解码），产出 Debug APK |
 | 一键检查 | `./scripts/check.sh`（`SKIP_ANDROID=1` 可跳过安卓） |
 
 待在 Redmi Watch 6 真机验证（清单见 [docs/development.md](docs/development.md)）：432×514 布局与冷启动耗时、

@@ -72,8 +72,10 @@
 | `ui/EntrySheet.kt` | 条目面板：实时预览、编辑全部字段、同步开关、单条推送、删除 |
 | `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen` 与设置页 `PinDialog`（设置 / 修改 / 关闭） |
 | `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
+| `sync/WatchProtocol.kt` | 双向协议：`velaotp.query` / `velaotp.delete` 编码，`velaotp.state` 解析（手表条目规范化后与手机同规则计算指纹） |
+| `sync/Reconcile.kt` | 读取手表后的对账（纯函数）：一致→已同步、同 id 不同内容→冲突、仅手表→可迁移、已推送但手表缺失→STALE→待推送、仅本机但手表仍有副本→提示 |
 | `sync/WatchTransport.kt` | 传输接口、`ExportTransport`（剪贴板兜底，始终可用）、`Transports` 反射加载 |
-| `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |
+| `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连：`sendMessage` 发送 + `MessageApi.addListener` 接收手表回传（`velaotp.state`）；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |
 
 伴生端条目以明文存于手机应用私有目录：手机是既有可信终端（Bitwarden 本体也在此），静态加密的落点在手表端；
 不要把手机端存储当作加密保险箱，也不要备份/共享该应用数据。

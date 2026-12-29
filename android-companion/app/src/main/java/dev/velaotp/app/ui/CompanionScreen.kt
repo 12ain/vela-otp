@@ -43,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,25 +67,34 @@ import dev.velaotp.app.data.BitwardenImporter
 import dev.velaotp.app.data.EntryStore
 import dev.velaotp.app.model.SyncState
 import dev.velaotp.app.model.TotpEntry
+import dev.velaotp.app.model.WatchSnapshot
 import dev.velaotp.app.otp.Totp
+import dev.velaotp.app.sync.Conflict
+import dev.velaotp.app.sync.Reconcile
 import dev.velaotp.app.sync.SyncPayload
 import dev.velaotp.app.sync.Transports
+import dev.velaotp.app.sync.WatchProtocol
 import dev.velaotp.app.sync.WatchTransport
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.3.0"
+private const val APP_VERSION = "v0.4.0"
 
 enum class CompanionTab(val label: String) {
-    CODES("验证码"),
+    PHONE("手机端"),
     WATCH("手表"),
     SETTINGS("设置")
 }
 
 /**
- * Companion root: three tabs (codes / watch / settings) over one entry list.
- * The list is the local authenticator; the watch tab owns delivery state. Push success marks the
- * pushed entries with their fingerprint so "synced vs pending vs local-only" stays accurate.
+ * Companion root. Two independent data views over separate stores:
+ *  - PHONE: entries in the phone's own store (codes, import, edit, push decisions)
+ *  - WATCH: the watch vault as last read over velaotp.query (snapshot), with conflict / migration
+ * The two views never render each other's data; they meet only through explicit actions and the
+ * reconcile pass that runs on every watch read.
  */
 @Composable
 fun CompanionApp(lock: AppLock) {
@@ -93,10 +103,18 @@ fun CompanionApp(lock: AppLock) {
     val store = remember { EntryStore(context) }
     val transports = remember { Transports.load(context) }
     var entries by remember { mutableStateOf(store.load()) }
+    var snapshot by remember { mutableStateOf(store.loadSnapshot()) }
     var transportId by remember { mutableStateOf(transports.first().id) }
-    var tab by remember { mutableStateOf(CompanionTab.CODES) }
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(CompanionTab.PHONE) }
+    var detailId by remember { mutableStateOf<String?>(null) }
+    var editId by remember { mutableStateOf<String?>(null) }
     var importMenu by remember { mutableStateOf(false) }
+
+    var incoming by remember { mutableStateOf<String?>(null) }
+    var pendingRequestId by remember { mutableStateOf<String?>(null) }
+    var pendingSilent by remember { mutableStateOf(false) }
+    var listenError by remember { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableStateOf(0) }
 
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -117,6 +135,91 @@ fun CompanionApp(lock: AppLock) {
 
     val transport: WatchTransport = transports.firstOrNull { it.id == transportId } ?: transports.first()
 
+    // ---- watch <-> phone channel -----------------------------------------------------------------
+
+    fun pullWatch(silent: Boolean = false) {
+        if (!transport.canReceive) {
+            if (!silent) toast("当前通道仅支持发送，无法读取手表数据；请改用「小米穿戴（直连）」")
+            return
+        }
+        if (pendingRequestId != null) {
+            if (!silent) toast("正在与手表通信，请稍候")
+            return
+        }
+        val requestId = "q" + System.currentTimeMillis()
+        pendingSilent = silent
+        pendingRequestId = requestId
+        transport.send(context, WatchProtocol.encodeQuery(requestId)) { ok, text ->
+            if (!ok) {
+                mainHandler.post {
+                    if (pendingRequestId == requestId) pendingRequestId = null
+                    toast(text)
+                }
+            }
+        }
+    }
+
+    // Listen for velaotp.state replies while a receiving transport is selected.
+    DisposableEffect(transportId) {
+        listenError = null
+        if (transport.canReceive) {
+            transport.startListening(
+                context,
+                onMessage = { text -> mainHandler.post { incoming = text } },
+                onError = { error -> mainHandler.post { listenError = error } }
+            )
+        }
+        onDispose {
+            if (transport.canReceive) transport.stopListening(context)
+        }
+    }
+
+    // Query / delete timeout.
+    LaunchedEffect(pendingRequestId) {
+        val requestId = pendingRequestId ?: return@LaunchedEffect
+        delay(8000)
+        if (pendingRequestId == requestId) {
+            pendingRequestId = null
+            toast("未收到手表响应：请确认手表端已升级到 0.3.0、应用在前台且已解锁")
+        }
+    }
+
+    // Applies a state message from the watch: saves the snapshot, then reconciles the phone list.
+    LaunchedEffect(incoming) {
+        val text = incoming ?: return@LaunchedEffect
+        incoming = null
+        val state = WatchProtocol.parseState(text) ?: return@LaunchedEffect
+        if (pendingRequestId != null && state.requestId != pendingRequestId) return@LaunchedEffect
+        val silent = pendingSilent
+        pendingRequestId = null
+        pendingSilent = false
+        if (state.locked) {
+            toast("手表端已锁定，请先在手表上解锁后重试")
+            return@LaunchedEffect
+        }
+        val at = System.currentTimeMillis()
+        snapshot = WatchSnapshot(state.items, at)
+        store.saveSnapshot(state.items, at)
+        val rec = Reconcile.merge(entries, state.items)
+        if (rec.entries != entries) persist(rec.entries)
+        listenError = null
+        if (!silent) {
+            val extra = when {
+                rec.conflicts.isNotEmpty() -> "，其中 ${rec.conflicts.size} 条冲突待处理"
+                rec.watchOnly.isNotEmpty() -> "，其中 ${rec.watchOnly.size} 条仅存在于手表"
+                else -> ""
+            }
+            toast("已读取手表 ${state.items.size} 条$extra")
+        }
+    }
+
+    // After a successful push: refresh the watch snapshot so the watch view reflects reality.
+    LaunchedEffect(refreshTick) {
+        if (refreshTick == 0) return@LaunchedEffect
+        delay(700)
+        if (transport.canReceive && pendingRequestId == null) pullWatch(silent = true)
+    }
+
     /** Sends payload and runs [onDelivered] only when the watch transport confirmed delivery. */
     fun deliver(payload: String, onDelivered: (() -> Unit)? = null) {
         transport.send(context, payload) { ok, text ->
@@ -127,8 +230,9 @@ fun CompanionApp(lock: AppLock) {
                 }
                 if (transport.id == "xms") {
                     onDelivered?.invoke()
+                    refreshTick += 1
                 }
-                // Clipboard export cannot confirm delivery, so entries stay marked as pending there.
+                // Clipboard export cannot confirm delivery, so entries stay unmarked there.
                 toast(text)
             }
         }
@@ -137,7 +241,7 @@ fun CompanionApp(lock: AppLock) {
     fun pushAll() {
         val scope = entries.filter { it.watch }
         if (scope.isEmpty()) {
-            toast("没有已勾选「同步到手表」的条目")
+            toast("没有可同步到手表的条目")
             return
         }
         val payload = try {
@@ -156,20 +260,50 @@ fun CompanionApp(lock: AppLock) {
         }
     }
 
-    fun pushSingle(updated: TotpEntry) {
-        persist(entries.map { if (it.id == updated.id) updated else it })
-        val payload = SyncPayload.encode(listOf(updated), mode = SyncPayload.MODE_MERGE)
+    fun pushSingle(entry: TotpEntry) {
+        val payload = SyncPayload.encode(listOf(entry), mode = SyncPayload.MODE_MERGE)
         deliver(payload) {
-            val fp = updated.fingerprint()
-            persist(entries.map { if (it.id == updated.id) it.copy(synced = fp) else it })
+            val fp = entry.fingerprint()
+            persist(entries.map { if (it.id == entry.id) it.copy(synced = fp) else it })
         }
     }
 
     fun clearWatch() {
         deliver(SyncPayload.encodeClear()) {
             persist(entries.map { it.copy(synced = "") })
+            snapshot = WatchSnapshot(emptyList(), System.currentTimeMillis())
+            store.saveSnapshot(emptyList())
         }
     }
+
+    fun deleteWatchItem(entryId: String, markLocalOnly: Boolean) {
+        if (!transport.canReceive) {
+            toast("当前通道无法修改手表条目；请改用「小米穿戴（直连）」")
+            return
+        }
+        if (pendingRequestId != null) {
+            toast("正在与手表通信，请稍候")
+            return
+        }
+        val requestId = "d" + System.currentTimeMillis()
+        pendingSilent = true
+        pendingRequestId = requestId
+        if (markLocalOnly) {
+            persist(entries.map { if (it.id == entryId) it.copy(watch = false) else it })
+        }
+        transport.send(context, WatchProtocol.encodeDelete(listOf(entryId), requestId)) { ok, text ->
+            if (!ok) {
+                mainHandler.post {
+                    if (pendingRequestId == requestId) pendingRequestId = null
+                    pendingSilent = false
+                    if (markLocalOnly) persist(entries.map { if (it.id == entryId) it.copy(watch = true) else it })
+                    toast("从手表移除失败：$text")
+                }
+            }
+        }
+    }
+
+    // ---- phone-side mutations --------------------------------------------------------------------
 
     fun copyCode(entry: TotpEntry, code: String, remaining: Int) {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
@@ -177,6 +311,43 @@ fun CompanionApp(lock: AppLock) {
         clip.description.extras = PersistableBundle().apply { putBoolean(IS_SENSITIVE, true) }
         clipboard.setPrimaryClip(clip)
         toast("已复制 ${entry.issuer} 的验证码（${remaining} 秒后刷新）")
+    }
+
+    fun setLocalOnly(entry: TotpEntry, localOnly: Boolean) {
+        persist(entries.map { if (it.id == entry.id) it.copy(watch = !localOnly) else it })
+        toast(
+            if (localOnly) "已设为仅本机：${entry.issuer}"
+            else "已设为同步到手表：${entry.issuer}（待推送）"
+        )
+    }
+
+    fun useWatchVersion(conflict: Conflict) {
+        val w = conflict.watch
+        val merged = conflict.phone.copy(
+            issuer = w.issuer,
+            account = w.account,
+            secret = w.secret,
+            algorithm = w.algorithm,
+            digits = w.digits,
+            period = w.period,
+            category = w.category,
+            pinned = w.pinned,
+            watch = true,
+            synced = w.fingerprint()
+        )
+        persist(entries.map { if (it.id == merged.id) merged else it })
+        toast("已采用手表版本：${w.issuer}")
+    }
+
+    fun keepPhoneVersion(conflict: Conflict) {
+        persist(entries.map { if (it.id == conflict.phone.id) it.copy(watch = true, synced = TotpEntry.STALE) else it })
+        toast("保留手机版本：条目进入待推送，推送后会覆盖手表")
+    }
+
+    fun migrateFromWatch(watchEntry: TotpEntry) {
+        if (entries.any { it.id == watchEntry.id }) return
+        persist(entries + watchEntry.copy(watch = true, synced = watchEntry.fingerprint()))
+        toast("已迁移到手机：${watchEntry.issuer}")
     }
 
     fun importText(text: String) {
@@ -214,10 +385,14 @@ fun CompanionApp(lock: AppLock) {
         importText(text)
     }
 
+    // ---- derived state ---------------------------------------------------------------------------
+
+    val unhandledCount = entries.count { it.syncState == SyncState.UNHANDLED }
     val syncedCount = entries.count { it.syncState == SyncState.SYNCED }
     val pendingCount = entries.count { it.syncState == SyncState.PENDING }
     val localCount = entries.count { it.syncState == SyncState.LOCAL_ONLY }
     val watchCount = entries.count { it.watch }
+    val reconciled = remember(entries, snapshot) { snapshot?.let { Reconcile.merge(entries, it.items) } }
 
     Surface(modifier = Modifier.fillMaxSize(), color = VelaPalette.Ink) {
         Column(
@@ -227,27 +402,36 @@ fun CompanionApp(lock: AppLock) {
         ) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
-                    CompanionTab.CODES -> CodesTab(
+                    CompanionTab.PHONE -> PhoneTab(
                         entries = entries,
                         nowMs = nowMs,
+                        unhandledCount = unhandledCount,
                         syncedCount = syncedCount,
                         pendingCount = pendingCount,
                         localCount = localCount,
-                        onOpenEntry = { editingId = it.id },
+                        onOpenEntry = { detailId = it.id },
                         onOpenImport = { importMenu = true },
                         onImportFile = { picker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onImportClipboard = { importFromClipboard() }
                     )
                     CompanionTab.WATCH -> WatchTab(
-                        syncedCount = syncedCount,
-                        pendingCount = pendingCount,
-                        localCount = localCount,
+                        snapshot = snapshot,
+                        reconciled = reconciled,
+                        nowMs = nowMs,
                         watchCount = watchCount,
+                        canReceive = transport.canReceive,
+                        pulling = pendingRequestId != null,
+                        listenError = listenError,
                         transports = transports,
                         selectedId = transportId,
                         onSelectTransport = { transportId = it },
+                        onPull = { pullWatch() },
                         onPushAll = { pushAll() },
-                        onClearWatch = { clearWatch() }
+                        onClearWatch = { clearWatch() },
+                        onMigrate = { migrateFromWatch(it) },
+                        onDeleteWatchItem = { id, markLocalOnly -> deleteWatchItem(id, markLocalOnly) },
+                        onUseWatch = { useWatchVersion(it) },
+                        onKeepPhone = { keepPhoneVersion(it) }
                     )
                     CompanionTab.SETTINGS -> SettingsTab(
                         lock = lock,
@@ -259,7 +443,7 @@ fun CompanionApp(lock: AppLock) {
                     )
                 }
             }
-            TabBar(current = tab, pendingCount = pendingCount, onSelect = { tab = it })
+            TabBar(current = tab, pendingCount = pendingCount + unhandledCount, onSelect = { tab = it })
         }
     }
 
@@ -277,27 +461,37 @@ fun CompanionApp(lock: AppLock) {
         )
     }
 
-    val editing = entries.firstOrNull { it.id == editingId }
-    if (editing != null) {
-        EntrySheet(
-            entry = editing,
+    // Detail (read-only) -> explicit edit button -> editor dialog.
+    val detailed = entries.firstOrNull { it.id == detailId }
+    if (detailed != null) {
+        EntryDetailSheet(
+            entry = detailed,
             nowMs = nowMs,
-            onDismiss = { editingId = null },
+            onDismiss = { detailId = null },
+            onCopy = { entry, code, remaining -> copyCode(entry, code, remaining) },
+            onEdit = { editId = detailed.id },
+            onPush = {
+                detailId = null
+                pushSingle(detailed)
+            },
+            onSetLocalOnly = { localOnly -> setLocalOnly(detailed, localOnly) },
+            onDelete = {
+                persist(entries.filterNot { it.id == detailed.id })
+                detailId = null
+                toast("已删除 ${detailed.issuer}（手表上的副本可在「手表」页移除）")
+            }
+        )
+    }
+    val editing = entries.firstOrNull { it.id == editId }
+    if (editing != null) {
+        EntryEditorDialog(
+            entry = editing,
+            onDismiss = { editId = null },
             onSave = { updated ->
                 persist(entries.map { if (it.id == updated.id) updated else it })
-                editingId = null
+                editId = null
                 toast("已保存 ${updated.issuer}")
-            },
-            onDelete = {
-                persist(entries.filterNot { it.id == editing.id })
-                editingId = null
-                toast("已删除 ${editing.issuer}（手表端需重新推送后更新）")
-            },
-            onPushSingle = { updated ->
-                editingId = null
-                pushSingle(updated)
-            },
-            onCopy = { entry, code, remaining -> copyCode(entry, code, remaining) }
+            }
         )
     }
 }
@@ -346,13 +540,14 @@ private fun TabBar(current: CompanionTab, pendingCount: Int, onSelect: (Companio
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tab 1: codes
+// Tab 1: phone view (the phone's own entries)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun CodesTab(
+private fun PhoneTab(
     entries: List<TotpEntry>,
     nowMs: Long,
+    unhandledCount: Int,
     syncedCount: Int,
     pendingCount: Int,
     localCount: Int,
@@ -372,7 +567,7 @@ private fun CodesTab(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("验证码", style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
+                    Text("手机端", style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
                     Spacer(Modifier.width(10.dp))
                     Text(entries.size.toString(), style = mono(15, VelaPalette.TextLo), modifier = Modifier.padding(bottom = 4.dp))
                 }
@@ -383,7 +578,8 @@ private fun CodesTab(
         if (entries.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SummaryChip("未处理 $unhandledCount", VelaPalette.Sky)
                     SummaryChip("已同步 $syncedCount", VelaPalette.Mint)
                     SummaryChip("待推送 $pendingCount", if (pendingCount > 0) VelaPalette.Amber else VelaPalette.TextLo)
                     SummaryChip("仅本机 $localCount", VelaPalette.TextLo)
@@ -524,6 +720,7 @@ private fun CardStatus(state: SyncState) {
     val (label, color) = when (state) {
         SyncState.SYNCED -> "已同步" to VelaPalette.Mint
         SyncState.PENDING -> "待推送" to VelaPalette.Amber
+        SyncState.UNHANDLED -> "未处理" to VelaPalette.Sky
         SyncState.LOCAL_ONLY -> "仅本机" to VelaPalette.TextLo
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -597,47 +794,169 @@ private fun DialogOption(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Tab 2: watch
+// Tab 2: watch view (snapshot read from the watch, separate from phone data)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 private fun WatchTab(
-    syncedCount: Int,
-    pendingCount: Int,
-    localCount: Int,
+    snapshot: WatchSnapshot?,
+    reconciled: dev.velaotp.app.sync.ReconcileResult?,
+    nowMs: Long,
     watchCount: Int,
+    canReceive: Boolean,
+    pulling: Boolean,
+    listenError: String?,
     transports: List<WatchTransport>,
     selectedId: String,
     onSelectTransport: (String) -> Unit,
+    onPull: () -> Unit,
     onPushAll: () -> Unit,
-    onClearWatch: () -> Unit
+    onClearWatch: () -> Unit,
+    onMigrate: (TotpEntry) -> Unit,
+    onDeleteWatchItem: (String, Boolean) -> Unit,
+    onUseWatch: (Conflict) -> Unit,
+    onKeepPhone: (Conflict) -> Unit
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+
+    val conflicts = reconciled?.conflicts ?: emptyList()
+    val watchOnly = reconciled?.watchOnly ?: emptyList()
+    val localOnlyOnWatch = reconciled?.localOnlyOnWatch ?: emptyList()
+    val localOnlyIds = localOnlyOnWatch.map { it.id }.toHashSet()
+    val conflictIds = conflicts.map { it.phone.id }.toHashSet()
+    val watchOnlyIds = watchOnly.map { it.id }.toHashSet()
+    val consistent = (snapshot?.items ?: emptyList()).filter {
+        it.id !in watchOnlyIds && it.id !in conflictIds && it.id !in localOnlyIds
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp)
     ) {
-        item { TabHeader(title = "手表", subtitle = "Redmi Watch 6 · 协议 v1") }
+        item { TabHeader(title = "手表", subtitle = "Redmi Watch 6 · 手表视图（独立于手机端数据）") }
 
         item {
-            Spacer(Modifier.height(18.dp))
-            Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatColumn(syncedCount, "已同步", VelaPalette.Mint)
-                    StatColumn(pendingCount, "待推送", if (pendingCount > 0) VelaPalette.Amber else VelaPalette.TextLo)
-                    StatColumn(localCount, "仅本机", VelaPalette.TextLo)
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (canReceive && !pulling) VelaPalette.Mint else VelaPalette.PanelHi,
+                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = canReceive && !pulling) { onPull() }
+                ) {
+                    Text(
+                        text = if (pulling) "读取中…" else "读取手表",
+                        style = body(14, if (canReceive && !pulling) VelaPalette.MintInk else VelaPalette.TextLo, weight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
                 }
+                Text(
+                    text = snapshot?.let { "上次读取 " + formatTime(it.pulledAt) } ?: "尚未读取",
+                    style = mono(12, VelaPalette.TextLo)
+                )
             }
         }
 
         item {
-            Spacer(Modifier.height(22.dp))
-            SectionLabel("传输通道")
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             TransportList(transports = transports, selectedId = selectedId, onSelect = onSelectTransport)
-            Spacer(Modifier.height(8.dp))
-            Text(transportHint(selectedId), style = body(12, VelaPalette.TextLo, lineHeight = 18))
+            if (!canReceive) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "当前通道只支持向手表发送，无法读取或修改手表数据。切换到「小米穿戴（直连）」后才能使用手表视图的双向同步。",
+                    style = body(12, VelaPalette.Amber, lineHeight = 18)
+                )
+            } else if (listenError != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(listenError, style = body(12, VelaPalette.Coral, lineHeight = 18))
+            }
+        }
+
+        if (snapshot == null) {
+            item {
+                Spacer(Modifier.height(16.dp))
+                Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text("还没有读取过手表", style = body(16, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "点「读取手表」会通过小米穿戴直连向手表发送 velaotp.query，手表回传当前条目后在此独立展示；不会改动手机端列表。",
+                            style = body(13, VelaPalette.TextMid, lineHeight = 19)
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                Spacer(Modifier.height(16.dp))
+                Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        StatColumn(snapshot.items.size, "手表上", VelaPalette.Mint)
+                        StatColumn(conflicts.size, "冲突", if (conflicts.size > 0) VelaPalette.Amber else VelaPalette.TextLo)
+                        StatColumn(watchOnly.size, "仅手表", if (watchOnly.size > 0) VelaPalette.Sky else VelaPalette.TextLo)
+                    }
+                }
+            }
+
+            if (localOnlyOnWatch.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "有 ${localOnlyOnWatch.size} 条在手机端已设为「仅本机」，但手表上仍有副本；下次「推送全部」会把它们从手表移除。",
+                        style = body(12, VelaPalette.TextLo, lineHeight = 18)
+                    )
+                }
+            }
+
+            if (conflicts.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    SectionLabel("冲突 ${conflicts.size} 条 · 同一 id 内容不同，请选择保留哪一边")
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(conflicts, key = { "c-" + it.phone.id }) { conflict ->
+                    ConflictCard(
+                        conflict = conflict,
+                        nowMs = nowMs,
+                        onKeepPhone = { onKeepPhone(conflict) },
+                        onUseWatch = { onUseWatch(conflict) },
+                        onRemoveFromWatch = { onDeleteWatchItem(conflict.watch.id, true) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            if (watchOnly.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionLabel("仅手表 ${watchOnly.size} 条 · 手机上还没有，可迁移到手机")
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(watchOnly, key = { "w-" + it.id }) { item ->
+                    WatchOnlyCard(
+                        item = item,
+                        nowMs = nowMs,
+                        onMigrate = { onMigrate(item) },
+                        onRemove = { onDeleteWatchItem(item.id, false) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            if (consistent.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionLabel("与手机一致 ${consistent.size} 条")
+                    Spacer(Modifier.height(4.dp))
+                }
+                items(consistent, key = { "s-" + it.id }) { item ->
+                    ConsistentRow(item = item, nowMs = nowMs)
+                    Hairline()
+                }
+            }
         }
 
         item {
@@ -645,15 +964,15 @@ private fun WatchTab(
             PushAllButton(enabled = watchCount > 0, count = watchCount, onClick = onPushAll)
             Spacer(Modifier.height(8.dp))
             Text(
-                "推送全部会把勾选「同步到手表」的条目整体覆盖到手表：手机上已删除、或改为「仅本机」的条目，手表上也会一并移除。",
+                "推送全部（replace）把手机端所有标记为「同步到手表」的条目整体覆盖到手表，包括未处理和待推送的条目。",
                 style = body(12, VelaPalette.TextLo, lineHeight = 18)
             )
         }
 
         item {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Hairline()
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -698,6 +1017,142 @@ private fun WatchTab(
 }
 
 @Composable
+private fun ConflictCard(
+    conflict: Conflict,
+    nowMs: Long,
+    onKeepPhone: () -> Unit,
+    onUseWatch: () -> Unit,
+    onRemoveFromWatch: () -> Unit
+) {
+    val phone = conflict.phone
+    val watch = conflict.watch
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = VelaPalette.Panel,
+        border = BorderStroke(1.dp, VelaPalette.Amber.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    phone.issuer,
+                    style = body(16, VelaPalette.TextHi, weight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("冲突", style = body(12, VelaPalette.Amber, weight = FontWeight.Medium))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "手机：${phone.issuer} · ${phone.account.ifEmpty { "—" }} · ${metaText(phone).ifEmpty { "SHA1·6位·30秒" }}",
+                style = body(12, VelaPalette.TextMid, lineHeight = 18),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "手表：${watch.issuer} · ${watch.account.ifEmpty { "—" }} · ${metaText(watch).ifEmpty { "SHA1·6位·30秒" }}",
+                style = body(12, VelaPalette.TextMid, lineHeight = 18),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            val phoneCode = Totp.code(phone, nowMs)
+            val watchCode = Totp.code(watch, nowMs)
+            Text(
+                "当前验证码：手机 ${Totp.group(phoneCode)} · 手表 ${Totp.group(watchCode)}",
+                style = mono(12, if (phoneCode == watchCode) VelaPalette.TextLo else VelaPalette.Amber)
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                SmallAction("保留手机", emphasized = false, onClick = onKeepPhone)
+                Spacer(Modifier.width(8.dp))
+                SmallAction("采用手表", emphasized = true, onClick = onUseWatch)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "从手表移除",
+                    style = body(12, VelaPalette.Coral),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRemoveFromWatch).padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchOnlyCard(item: TotpEntry, nowMs: Long, onMigrate: () -> Unit, onRemove: () -> Unit) {
+    val code = remember(item.secret, item.algorithm, item.digits, item.period, nowMs / 1000L) { Totp.code(item, nowMs) }
+    Surface(shape = RoundedCornerShape(16.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Sky.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.issuer, style = body(16, VelaPalette.TextHi, weight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.account.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(item.account, style = mono(13, VelaPalette.TextMid), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("仅手表", style = body(12, VelaPalette.Sky, weight = FontWeight.Medium))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    Totp.group(code),
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = VelaPalette.TextHi),
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SmallAction("迁移到手机", emphasized = true, onClick = onMigrate)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "从手表删除",
+                    style = body(12, VelaPalette.Coral),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRemove).padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsistentRow(item: TotpEntry, nowMs: Long) {
+    val code = remember(item.secret, item.algorithm, item.digits, item.period, nowMs / 1000L) { Totp.code(item, nowMs) }
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(item.issuer, style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.account.isNotEmpty()) {
+                Text(item.account, style = mono(12, VelaPalette.TextLo), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(Totp.group(code), style = mono(18, VelaPalette.TextHi, weight = FontWeight.Medium))
+        Spacer(Modifier.width(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = RoundedCornerShape(3.dp), color = VelaPalette.Mint, modifier = Modifier.width(5.dp).height(5.dp)) {}
+            Spacer(Modifier.width(4.dp))
+            Text("一致", style = body(11, VelaPalette.Mint))
+        }
+    }
+}
+
+@Composable
+private fun SmallAction(label: String, emphasized: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (emphasized) VelaPalette.Mint else VelaPalette.PanelHi,
+        border = if (emphasized) null else BorderStroke(1.dp, VelaPalette.Hair),
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
+    ) {
+        Text(
+            label,
+            style = body(13, if (emphasized) VelaPalette.MintInk else VelaPalette.TextHi, weight = FontWeight.SemiBold),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
 private fun StatColumn(value: Int, label: String, color: Color) {
     Column(horizontalAlignment = Alignment.Start) {
         Text(value.toString(), style = mono(26, VelaPalette.TextHi, weight = FontWeight.Bold))
@@ -715,10 +1170,10 @@ private fun TransportList(transports: List<WatchTransport>, selectedId: String, 
     val only = transports.singleOrNull()
     if (only != null) {
         Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(shape = CircleShape, color = VelaPalette.Mint, modifier = Modifier.size(7.dp)) {}
                 Spacer(Modifier.width(10.dp))
-                Text(only.displayName, style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium))
+                Text(only.displayName, style = body(14, VelaPalette.TextHi, weight = FontWeight.Medium))
             }
         }
         return
@@ -732,12 +1187,12 @@ private fun TransportList(transports: List<WatchTransport>, selectedId: String, 
                 border = BorderStroke(1.dp, if (selected) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onSelect(item.id) }
             ) {
-                Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = if (selected) VelaPalette.Mint else VelaPalette.Hair, modifier = Modifier.size(7.dp)) {}
                     Spacer(Modifier.width(10.dp))
                     Text(
                         item.displayName,
-                        style = body(15, if (selected) VelaPalette.TextHi else VelaPalette.TextMid, weight = FontWeight.Medium),
+                        style = body(14, if (selected) VelaPalette.TextHi else VelaPalette.TextMid, weight = FontWeight.Medium),
                         modifier = Modifier.weight(1f)
                     )
                     if (selected) Text("当前", style = body(12, VelaPalette.Mint, weight = FontWeight.Medium))
@@ -969,12 +1424,7 @@ private fun metaText(entry: TotpEntry): String {
     return parts.joinToString("·")
 }
 
-private fun transportHint(id: String): String =
-    if (id == "xms") {
-        "经小米穿戴服务直连手表；推送时手表端需要保持解锁。条目状态在推送成功后才会变为「已同步」。"
-    } else {
-        "把同步载荷复制到剪贴板，交给推送工具发给手表。载荷含明文 Secret，用完请清空剪贴板；此通道无法确认送达，条目不会标记为已同步。"
-    }
+private fun formatTime(ts: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
 
 private fun body(size: Int, color: Color, weight: FontWeight = FontWeight.Normal, lineHeight: Int = size + 6): TextStyle =
     TextStyle(fontSize = size.sp, lineHeight = lineHeight.sp, color = color, fontWeight = weight)

@@ -18,6 +18,7 @@ object VelaPalette {
     val MintInk = Color(0xFF04231C)
     val Coral = Color(0xFFF0766E)
     val Amber = Color(0xFFE8B45A)
+    val Sky = Color(0xFF7FB2F0)
 }
 
 private val VelaOtpColors = darkColorScheme(

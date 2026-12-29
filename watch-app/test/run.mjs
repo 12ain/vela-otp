@@ -344,6 +344,76 @@ test('payload size and item count limits', () => {
   eq(protocol.parseMessage(JSON.stringify(many)).reason, 'too_many_items')
 })
 
+test('velaotp.query / velaotp.delete parsing', () => {
+  const q = protocol.parseMessage(JSON.stringify({ type: 'velaotp.query', version: 1, requestId: 'req-1' }))
+  eq(q.type, 'query')
+  eq(q.requestId, 'req-1')
+  eq(protocol.parseMessage(JSON.stringify({ type: 'velaotp.query', version: 2 })).reason, 'unsupported_version')
+
+  const d = protocol.parseMessage(JSON.stringify({ type: 'velaotp.delete', version: 1, requestId: 'req-2', ids: ['a', 'b'] }))
+  eq(d.type, 'delete')
+  eq(d.ids, ['a', 'b'])
+  eq(d.requestId, 'req-2')
+  eq(protocol.parseMessage(JSON.stringify({ type: 'velaotp.delete', version: 1 })).reason, 'missing_items')
+})
+
+test('applyDelete removes matching ids and keeps the rest', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+  const res = protocol.applyDelete(items, ['b', 'zzz'])
+  eq(res.removed, 1)
+  eq(res.items.map(i => i.id), ['a', 'c'])
+  eq(items.length, 3)
+})
+
+test('buildStateMessage: locked hides items, unlocked echoes requestId and items', () => {
+  const items = [{ id: 'a', issuer: 'GitHub' }]
+  const locked = protocol.buildStateMessage(items, { lastSyncCount: 1 }, 'req-9', true)
+  eq(locked.type, 'velaotp.state')
+  eq(locked.version, 1)
+  eq(locked.locked, true)
+  eq(locked.items, [])
+  eq(locked.requestId, 'req-9')
+  const open = protocol.buildStateMessage(items, { lastSyncCount: 1 }, 'req-9', false)
+  eq(open.locked, false)
+  eq(open.items.length, 1)
+  eq(open.items[0].issuer, 'GitHub')
+})
+
+test('velaotp.query / velaotp.delete parsing', () => {
+  const q = protocol.parseMessage(JSON.stringify({ type: 'velaotp.query', version: 1, requestId: 'req-1' }))
+  eq(q.type, 'query')
+  eq(q.requestId, 'req-1')
+  eq(protocol.parseMessage(JSON.stringify({ type: 'velaotp.query', version: 2 })).reason, 'unsupported_version')
+
+  const d = protocol.parseMessage(JSON.stringify({ type: 'velaotp.delete', version: 1, requestId: 'req-2', ids: ['a', 'b'] }))
+  eq(d.type, 'delete')
+  eq(d.ids, ['a', 'b'])
+  eq(d.requestId, 'req-2')
+  eq(protocol.parseMessage(JSON.stringify({ type: 'velaotp.delete', version: 1 })).reason, 'missing_items')
+})
+
+test('applyDelete removes matching ids and keeps the rest', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+  const res = protocol.applyDelete(items, ['b', 'zzz'])
+  eq(res.removed, 1)
+  eq(res.items.map(i => i.id), ['a', 'c'])
+  eq(items.length, 3)
+})
+
+test('buildStateMessage: locked hides items, unlocked echoes requestId and items', () => {
+  const items = [{ id: 'a', issuer: 'GitHub' }]
+  const locked = protocol.buildStateMessage(items, { lastSyncCount: 1 }, 'req-9', true)
+  eq(locked.type, 'velaotp.state')
+  eq(locked.version, 1)
+  eq(locked.locked, true)
+  eq(locked.items, [])
+  eq(locked.requestId, 'req-9')
+  const open = protocol.buildStateMessage(items, { lastSyncCount: 1 }, 'req-9', false)
+  eq(open.locked, false)
+  eq(open.items.length, 1)
+  eq(open.items[0].issuer, 'GitHub')
+})
+
 console.log('state')
 
 test('buildSections: pinned, recent, category groups without duplicates', () => {

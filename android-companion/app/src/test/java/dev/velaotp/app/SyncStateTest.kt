@@ -18,8 +18,10 @@ class SyncStateTest {
     )
 
     @Test
-    fun newEntryIsPendingUntilItsFingerprintIsRecorded() {
-        assertEquals(SyncState.PENDING, base.syncState)
+    fun newEntryIsUnhandledUntilTouchedAndSyncedOncePushed() {
+        // Untouched data defaults to UNHANDLED; only an explicit LOCAL_ONLY choice leaves it out.
+        assertEquals(SyncState.UNHANDLED, base.syncState)
+        assertEquals(SyncState.PENDING, base.copy(synced = "stale").syncState)
         val synced = base.copy(synced = base.fingerprint())
         assertEquals(SyncState.SYNCED, synced.syncState)
     }
@@ -64,7 +66,7 @@ class SyncStateTest {
         val decoded = EntryCodec.decode(legacy).single()
         assertTrue(decoded.watch)
         assertEquals("", decoded.synced)
-        assertEquals(SyncState.PENDING, decoded.syncState)
+        assertEquals(SyncState.UNHANDLED, decoded.syncState)
     }
 
     @Test

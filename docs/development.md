@@ -111,6 +111,8 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 0.2.0 字体三档（1.18/1.36/1.5）已用模拟器在锁屏、列表、设置页验证无裁切。
 - 0.2.0 修复：`sealWithMaster` 缺 IV 导致解锁后写库必失败（见 security.md）；条目库改为分块写入（每块 1500 字符，`vo_vault_n` 为块数），`watch-app/test/run.mjs` 用 mock storage 覆盖。
 - 0.3.0 伴生端：Tab 栏（验证码/手表/设置）、条目面板编辑、`watch`/`synced` 同步状态、单条 merge 推送、应用锁（PBKDF2 120k）。真机验证锁屏/解锁/三页签，`adb` 脚本测试后记得删除 `shared_prefs/velaotp_lock.xml`。
+- 0.4.0（双向）：手表 0.3.0 新增 `velaotp.query`/`delete` 并以 `velaotp.state` 回传；手机 0.4.0 用 `MessageApi.addListener` 接收并渲染独立「手表」视图（对账、冲突、仅手表迁移）。**两端必须成对升级**：旧手表不会回应查询，旧手机忽略 state。Vela 模拟器无 `system.interconnect`，双向链路只能在真机验证：手机「手表」页点「读取手表」应提示「已读取手表 N 条」。
+- 注入演示数据做截图时，**先备份 `shared_prefs/velaotp_entries.xml` 再覆盖，结束后原样还原并校验哈希**；该文件同时存有快照键 `snapshot_at` / `snapshot_items`。
 - 手表字体缺 `⌫` 字形（显示为方框），键盘用中文「删除」。
 
 ## 两端同源签名（直连推送 / interconnect 必需）
