@@ -1,34 +1,43 @@
 <template>
   <div class="page" onswipe="onSwipe">
     <div class="title-row">
-      <text class="title">设置</text>
+      <text class="title" style="font-size: {{ fs.title }}px">设置</text>
       <div class="pill" onclick="goBack">
-        <text class="pill-text">返回</text>
+        <text class="pill-text" style="font-size: {{ fs.pill }}px">返回</text>
       </div>
     </div>
 
     <div class="card">
       <div class="line">
-        <text class="k">条目</text>
-        <text class="v">{{ itemCount }} 条</text>
+        <text class="k" style="font-size: {{ fs.k }}px">条目</text>
+        <text class="v" style="font-size: {{ fs.v }}px">{{ itemCount }} 条</text>
       </div>
       <div class="line">
-        <text class="k">最近同步</text>
-        <text class="v">{{ syncText }}</text>
+        <text class="k" style="font-size: {{ fs.k }}px">最近同步</text>
+        <text class="v" style="font-size: {{ fs.v }}px">{{ syncText }}</text>
       </div>
       <div class="line">
-        <text class="k">协议 / 版本</text>
-        <text class="v">v1 · {{ version }}</text>
+        <text class="k" style="font-size: {{ fs.k }}px">协议 / 版本</text>
+        <text class="v" style="font-size: {{ fs.v }}px">v1 · {{ version }}</text>
+      </div>
+      <div class="line">
+        <text class="k" style="font-size: {{ fs.k }}px">字体大小</text>
+        <div class="font-opts">
+          <div class="font-opt" for="{{ fontOptions }}" onclick="pickFont($item.id)">
+            <text class="font-opt-text" if="{{ $item.id === fontId }}" style="font-size: {{ fs.opt }}px; color: #57E3C2">{{ $item.label }}</text>
+            <text class="font-opt-text" if="{{ $item.id !== fontId }}" style="font-size: {{ fs.opt }}px">{{ $item.label }}</text>
+          </div>
+        </div>
       </div>
     </div>
 
-    <text class="notice" if="{{ notice !== '' }}">{{ notice }}</text>
+    <text class="notice" if="{{ notice !== '' }}" style="font-size: {{ fs.notice }}px">{{ notice }}</text>
 
     <div class="btn" onclick="changePin">
-      <text class="btn-text">修改 PIN</text>
+      <text class="btn-text" style="font-size: {{ fs.btn }}px">修改 PIN</text>
     </div>
     <div class="btn btn-danger" onclick="tapWipe">
-      <text class="btn-text btn-danger-text">{{ wipeLabel }}</text>
+      <text class="btn-text btn-danger-text" style="font-size: {{ fs.btn }}px">{{ wipeLabel }}</text>
     </div>
   </div>
 </template>
@@ -37,6 +46,7 @@
 import router from '@system.router'
 import * as session from '../../common/scripts/session'
 import * as store from '../../common/scripts/store'
+import * as font from '../../common/scripts/font'
 
 const VERSION = '0.1.0'
 
@@ -48,7 +58,10 @@ export default {
     notice: '',
     wipeLabel: '清空全部数据',
     wipeArmed: false,
-    wipeTimer: null
+    wipeTimer: null,
+    fontId: font.DEFAULT_FONT_ID,
+    fontOptions: font.FONT_LEVELS,
+    fs: { title: 33, pill: 20, k: 20, v: 20, notice: 19, btn: 24, opt: 18 }
   },
 
   onShow() {
@@ -63,6 +76,7 @@ export default {
     session.touch()
     this.wipeArmed = false
     this.wipeLabel = '清空全部数据'
+    this.refreshFont()
     this.notice = session.popNotice()
     this.itemCount = session.getItems().length
     store.loadMeta((meta) => {
@@ -83,6 +97,33 @@ export default {
       clearTimeout(this.wipeTimer)
       this.wipeTimer = null
     }
+  },
+
+  refreshFont() {
+    font.getFontId((id) => {
+      this.fontId = id
+      this.applyScale(font.scaleFor(id))
+    })
+  },
+
+  applyScale(scale) {
+    const s = scale || 1.18
+    this.fs = {
+      title: font.px(28, s),
+      pill: font.px(17, s),
+      k: font.px(17, s),
+      v: font.px(17, s),
+      notice: font.px(16, s),
+      btn: font.px(20, s),
+      opt: font.px(15, s)
+    }
+  },
+
+  pickFont(id) {
+    font.setFontId(id, () => {
+      this.fontId = id
+      this.applyScale(font.scaleFor(id))
+    })
   },
 
   onSwipe(event) {
@@ -214,5 +255,21 @@ export default {
 
 .btn-danger-text {
   color: #f87171;
+}
+
+.font-opts {
+  flex-direction: row;
+  align-items: center;
+}
+
+.font-opt {
+  margin-left: 6px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background-color: #1f2530;
+}
+
+.font-opt-text {
+  color: #97a2b2;
 }
 </style>

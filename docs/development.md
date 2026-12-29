@@ -109,3 +109,32 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - Vela 5 模拟器镜像**没有 `system.interconnect`** 能力：`sync.js` 用 try/catch 内的动态 `require` 可选加载，缺能力时应用照常离线可用。
 - 模拟器（无硬件加速）上纯 JS KDF：4096 轮 >2 分钟、64 轮 12.2s、16 轮约 3–5s；真机预计快 5–10 倍，`KDF_ROUNDS` 可按真机实测调整。
 - 手表字体缺 `⌫` 字形（显示为方框），键盘用中文「删除」。
+
+## 两端同源签名（直连推送 / interconnect 必需）
+
+小米 `interconnect` 只接受 **同包名 + 同签名** 的 APK 与 RPK。两端签名不一致时，`xms-wearable-lib`
+会报 `fingerprint verify failed`（表现为「权限查询失败：fingerprint verify failed」）。仓库用一份脚本生成两端共用密钥：
+
+```bash
+bash scripts/gen-signing.sh        # 生成 android keystore + watch-app/sign/*/*.pem，密码只打印一次，请备份
+# 产物（均已 gitignore，不要提交）：
+#   android-companion/keystore/velaotp.p12      -> Gradle signingConfigs.shared（keystore.properties）
+#   watch-app/sign/{debug,release}/*.pem        -> aiot build 自动优先使用（日志里会打印 privatekeyPath）
+```
+
+核对两端指纹一致（应输出同一个 SHA-256）：
+
+```bash
+openssl x509 -in watch-app/sign/debug/certificate.pem -noout -fingerprint -sha256
+apksigner verify --print-certs android-companion/app/build/outputs/apk/debug/app-debug.apk | grep SHA-256
+```
+
+注意：换签名后 Android 不允许覆盖安装、手环端也可能拒绝覆盖，**两端都要先卸载重装**（手机端本地条目会被清空，需重新导入 JSON）。
+`xms-wearable-lib_1.4_release.aar` 不随仓库分发，自行放到 `android-companion/app/libs/` 即可参与编译
+（`src/xms/java` 需同时加入 `kotlin.srcDir`，否则 AGP 9 内置 Kotlin 不会编译 `.kt`）。
+
+## 字体大小
+
+Vela 快应用 **没有提供系统字号接口**（`device.jidl` 的 `getInfo` 无 `fontScale` 字段，Vela manifest 也无 `textSizeAdjust`，
+Vela 5 镜像里搜不到 fontScale 相关属性）。因此字体在应用内调节：设置页「字体大小」提供 标准(1.0) / 大(1.18，默认) / 超大(1.36)，
+存储于 `vo_font_size`，各页面在 `onShow` 读取后通过内联 `font-size` 应用（`common/scripts/font.js`）。

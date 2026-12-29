@@ -1,15 +1,15 @@
 <template>
   <div class="page">
     <div class="head">
-      <text class="brand">腕上验证器</text>
-      <text class="hint">{{ hint }}</text>
-      <text class="masked">{{ masked }}</text>
-      <text class="error">{{ errorText }}</text>
+      <text class="brand" style="font-size: {{ fs.brand }}px">腕上验证器</text>
+      <text class="hint" style="font-size: {{ fs.hint }}px">{{ hint }}</text>
+      <text class="masked" style="font-size: {{ fs.masked }}px; height: {{ fs.masked + 12 }}px">{{ masked }}</text>
+      <text class="error" style="font-size: {{ fs.error }}px">{{ errorText }}</text>
     </div>
     <div class="pad">
       <div class="key" for="{{ keys }}" onclick="press($item)">
-        <text class="key-text" if="{{ $item.length === 1 }}">{{ $item }}</text>
-        <text class="key-text key-text-sm" if="{{ $item.length !== 1 }}">{{ $item }}</text>
+        <text class="key-text" if="{{ $item.length === 1 }}" style="font-size: {{ fs.key }}px">{{ $item }}</text>
+        <text class="key-text key-text-sm" if="{{ $item.length !== 1 }}" style="font-size: {{ fs.keySm }}px">{{ $item }}</text>
       </div>
     </div>
   </div>
@@ -20,6 +20,7 @@ import router from '@system.router'
 import * as session from '../../common/scripts/session'
 import * as store from '../../common/scripts/store'
 import * as vault from '../../common/scripts/vault'
+import * as font from '../../common/scripts/font'
 
 // Modes: setup -> confirm_setup | unlock | verify_old -> new_pin -> confirm_new
 export default {
@@ -32,6 +33,7 @@ export default {
     errorText: '',
     pinLen: 6,
     ready: false,
+    fs: { brand: 24, hint: 25, masked: 38, error: 19, key: 33, keySm: 22 },
     keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '删除', '0', '确定']
   },
 
@@ -41,6 +43,7 @@ export default {
     this.masked = ''
     this.errorText = ''
     this.ready = false
+    this.refreshFont()
 
     const changing = session.consumePinChange()
     if (changing && session.isUnlocked()) {
@@ -68,6 +71,24 @@ export default {
         this.ready = true
       }
     })
+  },
+
+  refreshFont() {
+    font.getFontId((id) => {
+      this.applyScale(font.scaleFor(id))
+    })
+  },
+
+  applyScale(scale) {
+    const s = scale || 1.18
+    this.fs = {
+      brand: font.px(20, s),
+      hint: font.px(21, s),
+      masked: font.px(32, s),
+      error: font.px(16, s),
+      key: font.px(28, s),
+      keySm: font.px(19, s)
+    }
   },
 
   syncMasked() {

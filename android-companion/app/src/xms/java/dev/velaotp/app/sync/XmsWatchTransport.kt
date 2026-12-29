@@ -29,7 +29,7 @@ class XmsWatchTransport : WatchTransport {
         val messageApi = Wearable.getMessageApi(app)
 
         fun sendTo(nodeId: String) {
-            messageApi.sendMessage(nodeId, payload)
+            messageApi.sendMessage(nodeId, payload.toByteArray(Charsets.UTF_8))
                 .addOnSuccessListener { callback(true, "已推送 ${payload.length} 字节到手表（需保持手表端已解锁）") }
                 .addOnFailureListener { error -> callback(false, "发送失败：${error.message ?: "未知错误"}") }
         }

@@ -47,8 +47,9 @@ object Transports {
             val cls = Class.forName(XMS_CLASS)
             val transport = cls.getDeclaredConstructor().newInstance() as WatchTransport
             if (transport.isAvailable(context)) list.add(transport)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
             // AAR not bundled or transport unavailable: keep going with the export fallback.
+            android.util.Log.w("VelaOtp", "XMS transport unavailable, falling back to export only", error)
         }
         list.add(ExportTransport())
         return list

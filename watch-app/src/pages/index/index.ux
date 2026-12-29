@@ -2,31 +2,31 @@
   <div class="page">
     <div class="top">
       <div class="title-row">
-        <text class="title">验证码</text>
+        <text class="title" style="font-size: {{ fs.title }}px">验证码</text>
         <div class="pill" onclick="openSettings">
-          <text class="pill-text">设置</text>
+          <text class="pill-text" style="font-size: {{ fs.pill }}px">设置</text>
         </div>
       </div>
-      <text class="sub">{{ subline }}</text>
+      <text class="sub" style="font-size: {{ fs.sub }}px">{{ subline }}</text>
     </div>
 
     <div class="empty" if="{{ rows.length === 0 }}">
-      <text class="empty-title">还没有验证码</text>
-      <text class="empty-copy">保持解锁状态，从手机端 vela-otp 伴生端推送同步</text>
+      <text class="empty-title" style="font-size: {{ fs.emptyTitle }}px">还没有验证码</text>
+      <text class="empty-copy" style="font-size: {{ fs.emptyCopy }}px">保持解锁状态，从手机端 vela-otp 伴生端推送同步</text>
     </div>
 
     <scroll class="list" scroll-y="true" if="{{ rows.length > 0 }}">
       <div class="row" for="{{ rows }}" onclick="onRow($item)">
-        <text class="section" if="{{ $item.kind === 'header' }}">{{ $item.text }}</text>
+        <text class="section" if="{{ $item.kind === 'header' }}" style="font-size: {{ fs.section }}px">{{ $item.text }}</text>
         <div class="card" if="{{ $item.kind === 'item' }}">
           <div class="card-left">
-            <text class="issuer">{{ $item.issuer }}</text>
-            <text class="account" if="{{ $item.sub !== '' }}">{{ $item.sub }}</text>
+            <text class="issuer" style="font-size: {{ fs.issuer }}px">{{ $item.issuer }}</text>
+            <text class="account" if="{{ $item.sub !== '' }}" style="font-size: {{ fs.account }}px">{{ $item.sub }}</text>
           </div>
           <div class="card-right">
-            <text class="code">{{ $item.code }}</text>
-            <text class="remain" if="{{ !$item.expiring }}">{{ $item.remainText }}</text>
-            <text class="remain remain-warn" if="{{ $item.expiring }}">{{ $item.remainText }}</text>
+            <text class="code" style="font-size: {{ fs.code }}px">{{ $item.code }}</text>
+            <text class="remain" if="{{ !$item.expiring }}" style="font-size: {{ fs.remain }}px">{{ $item.remainText }}</text>
+            <text class="remain remain-warn" if="{{ $item.expiring }}" style="font-size: {{ fs.remain }}px">{{ $item.remainText }}</text>
           </div>
         </div>
       </div>
@@ -41,6 +41,7 @@ import * as store from '../../common/scripts/store'
 import * as state from '../../common/scripts/state'
 import * as totp from '../../common/scripts/totp'
 import * as sync from '../../common/scripts/sync'
+import * as font from '../../common/scripts/font'
 
 const SYNC_ERROR_TEXT = {
   locked: '上次推送时手表未解锁，请解锁后重新推送',
@@ -62,7 +63,8 @@ export default {
     notice: '',
     recentIds: [],
     timer: null,
-    alive: false
+    alive: false,
+    fs: { title: 33, pill: 20, sub: 18, emptyTitle: 26, emptyCopy: 19, section: 18, issuer: 25, account: 18, code: 35, remain: 17 }
   },
 
   onShow() {
@@ -72,6 +74,7 @@ export default {
     }
     session.touch()
     this.alive = true
+    this.refreshFont()
     this.notice = session.popNotice()
     sync.attach((evt) => {
       this.onSyncEvent(evt)
@@ -93,6 +96,29 @@ export default {
   onDestroy() {
     this.alive = false
     this.stopTicker()
+  },
+
+  refreshFont() {
+    font.getFontId((id) => {
+      this.applyScale(font.scaleFor(id))
+    })
+  },
+
+  applyScale(scale) {
+    const s = scale || 1.18
+    this.fs = {
+      title: font.px(28, s),
+      pill: font.px(17, s),
+      sub: font.px(15, s),
+      emptyTitle: font.px(22, s),
+      emptyCopy: font.px(16, s),
+      section: font.px(15, s),
+      issuer: font.px(21, s),
+      account: font.px(15, s),
+      code: font.px(30, s),
+      remain: font.px(14, s)
+    }
+    if (this.rows.length > 0) this.refreshRows()
   },
 
   onSyncEvent(evt) {

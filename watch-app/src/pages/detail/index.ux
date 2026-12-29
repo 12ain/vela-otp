@@ -2,33 +2,33 @@
   <div class="page" onswipe="onSwipe">
     <div class="bar">
       <div class="bar-btn" onclick="goBack">
-        <text class="bar-text">返回</text>
+        <text class="bar-text" style="font-size: {{ fs.bar }}px">返回</text>
       </div>
       <div class="bar-btn" onclick="togglePin">
-        <text class="bar-text">{{ pinLabel }}</text>
+        <text class="bar-text" style="font-size: {{ fs.bar }}px">{{ pinLabel }}</text>
       </div>
     </div>
 
     <div class="body" if="{{ found }}">
-      <text class="issuer">{{ issuer }}</text>
-      <text class="account" if="{{ account !== '' }}">{{ account }}</text>
-      <text class="chip">{{ category }} · {{ metaText }}</text>
+      <text class="issuer" style="font-size: {{ fs.issuer }}px">{{ issuer }}</text>
+      <text class="account" if="{{ account !== '' }}" style="font-size: {{ fs.account }}px">{{ account }}</text>
+      <text class="chip" style="font-size: {{ fs.chip }}px">{{ category }} · {{ metaText }}</text>
 
-      <text class="code">{{ grouped }}</text>
+      <text class="code" style="font-size: {{ fs.code }}px">{{ grouped }}</text>
 
       <div class="track">
         <div class="fill" style="width: {{ progress }}%"></div>
       </div>
-      <text class="remain" if="{{ !expiring }}">剩余 {{ remaining }} 秒</text>
-      <text class="remain remain-warn" if="{{ expiring }}">剩余 {{ remaining }} 秒 · 即将刷新</text>
+      <text class="remain" if="{{ !expiring }}" style="font-size: {{ fs.remain }}px">剩余 {{ remaining }} 秒</text>
+      <text class="remain remain-warn" if="{{ expiring }}" style="font-size: {{ fs.remain }}px">剩余 {{ remaining }} 秒 · 即将刷新</text>
 
       <div class="del" onclick="tapDelete">
-        <text class="del-text">{{ deleteLabel }}</text>
+        <text class="del-text" style="font-size: {{ fs.del }}px">{{ deleteLabel }}</text>
       </div>
     </div>
 
     <div class="missing" if="{{ !found }}">
-      <text class="missing-text">条目不存在</text>
+      <text class="missing-text" style="font-size: {{ fs.missing }}px">条目不存在</text>
     </div>
   </div>
 </template>
@@ -39,6 +39,7 @@ import * as session from '../../common/scripts/session'
 import * as store from '../../common/scripts/store'
 import * as state from '../../common/scripts/state'
 import * as totp from '../../common/scripts/totp'
+import * as font from '../../common/scripts/font'
 
 export default {
   private: {
@@ -57,7 +58,9 @@ export default {
     pinned: false,
     timer: null,
     deleteTimer: null,
-    deleteArmed: false
+    deleteArmed: false,
+    digits: 6,
+    fs: { bar: 20, issuer: 28, account: 19, chip: 17, code: 73, remain: 19, del: 20, missing: 24 }
   },
 
   onShow() {
@@ -86,6 +89,8 @@ export default {
     this.account = item.account || ''
     this.category = item.category || '默认'
     this.metaText = item.algorithm + ' · ' + item.digits + ' 位 · ' + item.period + ' 秒'
+    this.digits = item.digits
+    this.refreshFont()
     this.rememberRecent(id)
     this.tick()
     this.startTicker()
@@ -100,6 +105,26 @@ export default {
     if (this.deleteTimer) {
       clearTimeout(this.deleteTimer)
       this.deleteTimer = null
+    }
+  },
+
+  refreshFont() {
+    font.getFontId((id) => {
+      this.applyScale(font.scaleFor(id))
+    })
+  },
+
+  applyScale(scale) {
+    const s = scale || 1.18
+    this.fs = {
+      bar: font.px(17, s),
+      issuer: font.px(24, s),
+      account: font.px(16, s),
+      chip: font.px(14, s),
+      code: font.px(this.digits === 8 ? 50 : 62, s),
+      remain: font.px(16, s),
+      del: font.px(17, s),
+      missing: font.px(20, s)
     }
   },
 
