@@ -1,0 +1,77 @@
+# 同步协议（v1）
+
+手机伴生端 → 手表快应用，经 Vela `system.interconnect` 传输，载荷为 **UTF-8 JSON 字符串**。
+手表端不回复（v1）；所有校验在手表端完成，非法条目被跳过而非整包丢弃（`version` 不兼容除外）。
+
+## 1. 消息类型
+
+| `type` | 方向 | 语义 |
+|---|---|---|
+| `velaotp.sync` | 手机 → 手表 | 写入/更新条目集合 |
+| `velaotp.clear` | 手机 → 手表 | 清空手表上的条目（可选同时重置 PIN） |
+
+未知 `type`、未知字段一律忽略。`version` 大于 1 的载荷整体忽略并记录 `lastSyncError = "unsupported_version"`。
+
+## 2. `velaotp.sync`
+
+```json
+{
+  "type": "velaotp.sync",
+  "version": 1,
+  "sentAt": 1767225600000,
+  "mode": "replace",
+  "items": [
+    {
+      "id": "9f2c1b7a4e6d8035",
+      "issuer": "GitHub",
+      "account": "me@example.com",
+      "secret": "JBSWY3DPEHPK3PXP",
+      "algorithm": "SHA1",
+      "digits": 6,
+      "period": 30,
+      "category": "开发",
+      "pinned": true
+    }
+  ]
+}
+```
+
+### 顶层字段
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `type` | string | 是 | 固定 `velaotp.sync` |
+| `version` | number | 是 | 固定 `1` |
+| `sentAt` | number | 否 | 发送端毫秒时间戳，写入 `vo_meta.lastSyncAt` |
+| `mode` | string | 否 | `replace`（默认）：以本次 `items` 全量替换；`merge`：按 `id` 更新或追加 |
+| `items` | array | 是 | 最多 200 条；整包 UTF-8 字节数上限 48 KB（超限整包拒绝，`lastSyncError = "payload_too_large"`） |
+
+### 条目字段
+
+| 字段 | 类型 | 必填 | 约束与默认值 |
+|---|---|---|---|
+| `id` | string | 否 | `[A-Za-z0-9_-]{1,32}`。缺省时手表端计算 `sha256(issuer + "\u0000" + account + "\u0000" + secret)` 的前 16 位十六进制 |
+| `issuer` | string | 否 | ≤ 64 字符，默认 `"未命名"` |
+| `account` | string | 否 | ≤ 96 字符，默认 `""` |
+| `secret` | string | 是 | Base32（`A-Z2-7`），忽略空格/`-`/`=`，大小写不敏感；规范化后 16–128 字符 |
+| `algorithm` | string | 否 | `SHA1`（默认）/ `SHA256` / `SHA512`；其他值该条跳过 |
+| `digits` | number | 否 | `6`（默认）或 `8` |
+| `period` | number | 否 | 15–120 的整数，默认 `30` |
+| `category` | string | 否 | ≤ 32 字符，默认 `"默认"` |
+| `pinned` | boolean | 否 | 默认 `false`；`replace` 模式下条目自带的 `pinned` 会覆盖本地置顶状态 |
+
+`id` 在 `replace` 模式下用于保留「最近使用」关联：不在新集合中的 id 会被清理。
+
+## 3. `velaotp.clear`
+
+```json
+{ "type": "velaotp.clear", "version": 1, "sentAt": 1767225600000, "includePin": false }
+```
+
+- 清空 `vo_vault`、`vo_recent`，`vo_pin_fail` 归零；`includePin: true` 时同时清除 `vo_pin_set`，手表回到首次设置流程。
+
+## 4. 兼容性约定
+
+- 新增可选字段不升版本；删除字段、改变既有字段语义必须升 `version`。
+- 手表端实现见 `watch-app/src/common/scripts/protocol.js`，测试见 `watch-app/test/run.mjs`。
+- 与社区既有 `BandTOTP` 载荷（`{ "list": [{ "name", "usr", "key" }] }`）**不兼容**，不要混用同一插件通道。

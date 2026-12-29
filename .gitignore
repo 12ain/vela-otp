@@ -1,0 +1,36 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# Node
+node_modules/
+npm-debug.log*
+watch-app/dist/
+watch-app/build/
+watch-app/test/.tmp/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Android / Gradle
+android-companion/.gradle/
+android-companion/build/
+android-companion/**/build/
+android-companion/local.properties
+android-companion/**/libs/*.aar
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Local secrets: Bitwarden exports, otpauth lists, test vaults
+*.bw.json
+*.bw-export.json
+otpauth*.txt
+*.secret

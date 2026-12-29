@@ -1,0 +1,70 @@
+# vela-otp
+
+在 **Redmi Watch 6（Xiaomi Vela / HyperOS 3）** 上离线查看 TOTP 验证码的开源方案：
+一个带 PIN 锁与静态加密的 Vela 快应用（`.rpk`），配一个负责导入与同步的 Android 伴生端。
+
+> 定位：复刻 Apple Watch 上 Bitwarden 的「抬腕看 2FA」体验。**只放 TOTP，不放密码。**
+
+## 仓库结构
+
+```
+vela-otp/
+├── watch-app/            Vela 快应用（手表端，产出 .rpk）
+│   ├── src/
+│   │   ├── manifest.json 包名 dev.velaotp.app，designWidth 432（Redmi Watch 6 方屏）
+│   │   ├── app.ux
+│   │   ├── pages/        lock / index / detail / settings
+│   │   └── common/scripts/  SHA-1/256/512、HMAC、TOTP、AES-256-CBC、vault、协议解析
+│   └── test/             Node 端向量测试（RFC 6238 / NIST / Node crypto 交叉验证）
+├── android-companion/    Android 伴生端（Kotlin + Jetpack Compose）
+├── tools/                bw2otpauth.py：Bitwarden 导出 JSON → otpauth 列表
+└── docs/                 架构、协议、威胁模型、开发指南
+```
+
+## 设计要点
+
+| 维度 | 方案 |
+|---|---|
+| 同步通道 | Vela `system.interconnect`，消息为 JSON（见 [docs/protocol.md](docs/protocol.md)） |
+| 静态加密 | PIN 经加盐迭代 SHA-256 派生主密钥；AES-256-CBC + HMAC-SHA256（encrypt-then-MAC）；纯 JS 实现，已做向量测试 |
+| 算法覆盖 | TOTP：SHA-1 / SHA-256 / SHA-512，6/8 位，任意周期（默认 30s） |
+| 锁定策略 | 打开即要求 PIN；退到后台立即上锁；连续输错 5 次清空本地数据 |
+| 检索 | 置顶收藏 → 最近使用 → 全部列表（按分类分组） |
+| 依赖 | 无运行时第三方依赖；手表端不联网（`fetch` 未申请） |
+
+## 为什么不用 `@system.cipher` 做静态加密
+
+Vela 的 `@system.cipher` 虽然提供 `aes` 方法，但固件文档没有约定 AES 模式、padding、密钥/IV 编码
+（见 [docs/security.md](docs/security.md#为什么自带-aes-实现)）。加密落盘的数据一旦换固件解不开就是灾难，
+因此 vela-otp 采用可测试、可复现的纯 JS AES-256-CBC + HMAC-SHA256，并在 Node 端用 NIST 向量交叉验证。
+
+## 快速开始
+
+```bash
+# 1) 手表端算法测试（Node ≥ 18，无第三方依赖）
+cd watch-app && node test/run.mjs
+
+# 2) 构建 .rpk（需要 AIoT-IDE 或 aiot-toolkit）
+cd watch-app && npm install && npm run build
+
+# 3) 用 AstroBox 侧载 watch-app/dist/*.rpk 到手表（见 docs/development.md）
+
+# 4) Bitwarden 导出转换
+python3 tools/bw2otpauth.py --help
+
+# 5) Android 伴生端
+cd android-companion && ./gradlew assembleDebug
+```
+
+## 文档
+
+- [docs/architecture.md](docs/architecture.md) — 组件划分与数据流
+- [docs/protocol.md](docs/protocol.md) — interconnect 消息格式（v1）
+- [docs/security.md](docs/security.md) — 威胁模型、密码学参数、已知限制
+- [docs/development.md](docs/development.md) — 环境、构建、真机验证清单、发布流程
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 分支与 squash 合并规范
+- [SECURITY.md](SECURITY.md) — 漏洞报告方式
+
+## 许可证
+
+[MIT](LICENSE)。与 Bitwarden, Inc.、小米集团均无关联；Bitwarden 是其各自权利人的商标。
