@@ -235,7 +235,7 @@ private fun DetailRow(label: String, value: String) {
  * derived sync state reacts to the content change automatically.
  */
 @Composable
-fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntry) -> Unit) {
+fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntry) -> Unit, isNew: Boolean = false) {
     var issuer by remember(entry.id) { mutableStateOf(entry.issuer) }
     var account by remember(entry.id) { mutableStateOf(entry.account) }
     var category by remember(entry.id) { mutableStateOf(entry.category) }
@@ -266,15 +266,27 @@ fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntr
             return null
         }
         error = ""
-        return entry.copy(
+        val cleanAccount = OtpAuthParser.clip(account.trim(), 96)
+        val base = entry.copy(
             issuer = cleanIssuer,
-            account = OtpAuthParser.clip(account.trim(), 96),
+            account = cleanAccount,
             category = OtpAuthParser.clip(category.trim().ifEmpty { "默认" }, 32),
             secret = cleanSecret,
             algorithm = algorithm,
             digits = digits,
             period = periodValue
         )
+        // New entries get the protocol's deterministic id and start as UNHANDLED (watch=true, synced="").
+        return if (isNew) {
+            base.copy(
+                id = OtpAuthParser.computeId(cleanIssuer, cleanAccount, cleanSecret),
+                watch = true,
+                synced = "",
+                pinned = false
+            )
+        } else {
+            base
+        }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -289,7 +301,7 @@ fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntr
                     .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
             ) {
-                Text("编辑条目", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+                Text(if (isNew) "新增条目" else "编辑条目", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
 
                 Spacer(Modifier.height(14.dp))
                 SheetField("名称", issuer, { issuer = it }, modifier = Modifier.fillMaxWidth())

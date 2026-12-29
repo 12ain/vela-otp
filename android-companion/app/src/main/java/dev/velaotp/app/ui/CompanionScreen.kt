@@ -12,6 +12,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -67,6 +71,8 @@ import androidx.compose.ui.window.DialogProperties
 import dev.velaotp.app.data.AppLock
 import dev.velaotp.app.data.BitwardenImporter
 import dev.velaotp.app.data.EntryStore
+import dev.velaotp.app.data.QrPayload
+import dev.velaotp.app.model.EntryFilter
 import dev.velaotp.app.model.SyncState
 import dev.velaotp.app.model.TotpEntry
 import dev.velaotp.app.model.WatchSnapshot
@@ -83,7 +89,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.4.1"
+private const val APP_VERSION = "v0.5.0"
 
 enum class CompanionTab(val label: String) {
     PHONE("手机端"),
@@ -111,6 +117,8 @@ fun CompanionApp(lock: AppLock) {
     var detailId by remember { mutableStateOf<String?>(null) }
     var editId by remember { mutableStateOf<String?>(null) }
     var importMenu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
 
     var incoming by remember { mutableStateOf<String?>(null) }
     var pendingRequestId by remember { mutableStateOf<String?>(null) }
@@ -354,6 +362,21 @@ fun CompanionApp(lock: AppLock) {
         toast("已迁移到手机：${watchEntry.issuer}")
     }
 
+    fun handleScan(text: String): Boolean {
+        val parsed = QrPayload.parseOtpAuth(text)
+        if (parsed == null) {
+            toast("识别到内容，但不是 otpauth:// 验证码链接")
+            return false
+        }
+        if (entries.any { it.id == parsed.id }) {
+            toast("条目已存在：${parsed.issuer}")
+            return true
+        }
+        persist(entries + parsed)
+        toast("已添加 ${parsed.issuer}（未处理），可在详情里推送到手表")
+        return true
+    }
+
     fun importText(text: String) {
         runCatching {
             if (text.trimStart().startsWith("{")) BitwardenImporter.importJson(text) else BitwardenImporter.importLines(text)
@@ -415,6 +438,8 @@ fun CompanionApp(lock: AppLock) {
                         localCount = localCount,
                         onOpenEntry = { detailId = it.id },
                         onOpenImport = { importMenu = true },
+                        onAddEntry = { creating = true },
+                        onScanQr = { scanning = true },
                         onImportFile = { picker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         onImportClipboard = { importFromClipboard() }
                     )
@@ -461,6 +486,38 @@ fun CompanionApp(lock: AppLock) {
             onClipboard = {
                 importMenu = false
                 importFromClipboard()
+            },
+            onScan = {
+                importMenu = false
+                scanning = true
+            }
+        )
+    }
+
+    val newEntryTemplate = remember { TotpEntry(id = "", issuer = "", account = "", secret = "") }
+    if (creating) {
+        EntryEditorDialog(
+            entry = newEntryTemplate,
+            isNew = true,
+            onDismiss = { creating = false },
+            onSave = { created ->
+                creating = false
+                if (entries.any { it.id == created.id }) {
+                    toast("条目已存在：${created.issuer}")
+                } else {
+                    persist(entries + created)
+                    toast("已新增 ${created.issuer}（未处理），可在详情里推送到手表")
+                }
+            }
+        )
+    }
+    if (scanning) {
+        QrScannerDialog(
+            onDismiss = { scanning = false },
+            onResult = { text ->
+                val accepted = handleScan(text)
+                if (accepted) scanning = false
+                accepted
             }
         )
     }
@@ -557,9 +614,21 @@ private fun PhoneTab(
     localCount: Int,
     onOpenEntry: (TotpEntry) -> Unit,
     onOpenImport: () -> Unit,
+    onAddEntry: () -> Unit,
+    onScanQr: () -> Unit,
     onImportFile: () -> Unit,
     onImportClipboard: () -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<SyncState?>(null) }
+    var categoryFilter by remember { mutableStateOf<String?>(null) }
+    val categories = remember(entries) {
+        entries.map { it.category }.filter { it.isNotBlank() }.distinct()
+    }
+    val visible = remember(entries, query, statusFilter, categoryFilter) {
+        EntryFilter.apply(entries, query, statusFilter, categoryFilter)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp)
@@ -575,30 +644,167 @@ private fun PhoneTab(
                     Spacer(Modifier.width(10.dp))
                     Text(entries.size.toString(), style = mono(15, VelaPalette.TextLo), modifier = Modifier.padding(bottom = 4.dp))
                 }
-                ImportPill(onClick = onOpenImport)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AddPill(onClick = onAddEntry)
+                    Spacer(Modifier.width(8.dp))
+                    ImportPill(onClick = onOpenImport)
+                }
             }
         }
 
-        if (entries.isNotEmpty()) {
+        if (entries.isEmpty()) {
             item {
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SummaryChip("未处理 $unhandledCount", VelaPalette.Sky)
-                    SummaryChip("已同步 $syncedCount", VelaPalette.Mint)
-                    SummaryChip("待推送 $pendingCount", if (pendingCount > 0) VelaPalette.Amber else VelaPalette.TextLo)
-                    SummaryChip("仅本机 $localCount", VelaPalette.TextLo)
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-            items(entries, key = { it.id }) { entry ->
-                EntryCard(entry = entry, tick = tick, onClick = { onOpenEntry(entry) })
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(4.dp))
+                EmptyState(
+                    onImportFile = onImportFile,
+                    onImportClipboard = onImportClipboard,
+                    onAddEntry = onAddEntry,
+                    onScanQr = onScanQr
+                )
             }
         } else {
             item {
-                Spacer(Modifier.height(4.dp))
-                EmptyState(onImportFile = onImportFile, onImportClipboard = onImportClipboard)
+                Spacer(Modifier.height(12.dp))
+                SearchField(value = query, onChange = { query = it })
+                Spacer(Modifier.height(10.dp))
             }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip("全部", entries.size, statusFilter == null, VelaPalette.Mint) { statusFilter = null }
+                    FilterChip("未处理", unhandledCount, statusFilter == SyncState.UNHANDLED, VelaPalette.Sky) { statusFilter = if (statusFilter == SyncState.UNHANDLED) null else SyncState.UNHANDLED }
+                    FilterChip("已同步", syncedCount, statusFilter == SyncState.SYNCED, VelaPalette.Mint) { statusFilter = if (statusFilter == SyncState.SYNCED) null else SyncState.SYNCED }
+                    FilterChip("待推送", pendingCount, statusFilter == SyncState.PENDING, VelaPalette.Amber) { statusFilter = if (statusFilter == SyncState.PENDING) null else SyncState.PENDING }
+                    FilterChip("仅本机", localCount, statusFilter == SyncState.LOCAL_ONLY, VelaPalette.TextMid) { statusFilter = if (statusFilter == SyncState.LOCAL_ONLY) null else SyncState.LOCAL_ONLY }
+                }
+            }
+            if (categories.size > 1) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryChip("全部分类", categoryFilter == null) { categoryFilter = null }
+                        categories.forEach { cat ->
+                            CategoryChip(cat, categoryFilter == cat) { categoryFilter = if (categoryFilter == cat) null else cat }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(14.dp)) }
+
+            if (visible.isEmpty()) {
+                item {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
+                        Text("没有匹配的条目", style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "试试修改搜索词，或清除筛选条件。",
+                            style = body(13, VelaPalette.TextLo),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    query = ""
+                                    statusFilter = null
+                                    categoryFilter = null
+                                }
+                                .padding(vertical = 6.dp)
+                        )
+                    }
+                }
+            } else {
+                items(visible, key = { it.id }, contentType = { "entry" }) { entry ->
+                    EntryCard(entry = entry, tick = tick, onClick = { onOpenEntry(entry) })
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit) {
+    Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                cursorBrush = SolidColor(VelaPalette.Mint),
+                textStyle = TextStyle(fontSize = 15.sp, color = VelaPalette.TextHi),
+                modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text("搜索名称、账号或分类", style = body(15, VelaPalette.TextLo))
+                        }
+                        inner()
+                    }
+                }
+            )
+            if (value.isNotEmpty()) {
+                Text(
+                    "清除",
+                    style = body(13, VelaPalette.Mint),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onChange("") }
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, count: Int, active: Boolean, activeColor: Color, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
+        border = BorderStroke(1.dp, if (active) activeColor.copy(alpha = 0.7f) else VelaPalette.Hair),
+        modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = body(13, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal))
+            Spacer(Modifier.width(5.dp))
+            Text(count.toString(), style = mono(11, if (active) activeColor else VelaPalette.TextLo))
+        }
+    }
+}
+
+@Composable
+private fun CategoryChip(label: String, active: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
+        border = BorderStroke(1.dp, if (active) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+    ) {
+        Text(
+            label,
+            style = body(12, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun AddPill(onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = VelaPalette.Mint,
+        modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("＋ 新增", style = body(14, VelaPalette.MintInk, weight = FontWeight.SemiBold))
         }
     }
 }
@@ -741,15 +947,25 @@ private fun CardStatus(state: SyncState) {
 }
 
 @Composable
-private fun EmptyState(onImportFile: () -> Unit, onImportClipboard: () -> Unit) {
+private fun EmptyState(
+    onImportFile: () -> Unit,
+    onImportClipboard: () -> Unit,
+    onAddEntry: () -> Unit,
+    onScanQr: () -> Unit
+) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 26.dp)) {
         Text("还没有验证码", style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = VelaPalette.TextHi))
         Spacer(Modifier.height(8.dp))
         Text(
-            "导入 Bitwarden 未加密导出或 otpauth 文本后，条目会显示在这里：本机直接算码，也可以推送到手表。",
+            "扫码、手动新增或导入 bitwarden 未加密导出后，条目会显示在这里：本机直接算码，也可以推送到手表。",
             style = body(14, VelaPalette.TextMid, lineHeight = 21)
         )
         Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton("扫一扫", Modifier.weight(1f), onScanQr)
+            SecondaryButton("手动新增", Modifier.weight(1f), onAddEntry)
+        }
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("导入文件", Modifier.weight(1f), onImportFile)
             SecondaryButton("从剪贴板导入", Modifier.weight(1f), onImportClipboard)
@@ -758,7 +974,7 @@ private fun EmptyState(onImportFile: () -> Unit, onImportClipboard: () -> Unit) 
 }
 
 @Composable
-private fun ImportDialog(onDismiss: () -> Unit, onFile: () -> Unit, onClipboard: () -> Unit) {
+private fun ImportDialog(onDismiss: () -> Unit, onFile: () -> Unit, onClipboard: () -> Unit, onScan: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -773,6 +989,7 @@ private fun ImportDialog(onDismiss: () -> Unit, onFile: () -> Unit, onClipboard:
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
                 DialogOption("从文件导入", "Bitwarden 未加密导出（.json）或 otpauth 文本", onFile)
+                DialogOption("扫一扫二维码", "扫描验证器里的 otpauth:// 二维码，本地解析生成条目", onScan)
                 DialogOption("从剪贴板导入", "粘贴 JSON 或每行一个 otpauth:// 链接", onClipboard)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -927,7 +1144,7 @@ private fun WatchTab(
                     SectionLabel("冲突 ${conflicts.size} 条 · 同一 id 内容不同，请选择保留哪一边")
                     Spacer(Modifier.height(8.dp))
                 }
-                items(conflicts, key = { "c-" + it.phone.id }) { conflict ->
+                items(conflicts, key = { "c-" + it.phone.id }, contentType = { "conflict" }) { conflict ->
                     ConflictCard(
                         conflict = conflict,
                         tick = tick,
@@ -945,7 +1162,7 @@ private fun WatchTab(
                     SectionLabel("仅手表 ${watchOnly.size} 条 · 手机上还没有，可迁移到手机")
                     Spacer(Modifier.height(8.dp))
                 }
-                items(watchOnly, key = { "w-" + it.id }) { item ->
+                items(watchOnly, key = { "w-" + it.id }, contentType = { "watchOnly" }) { item ->
                     WatchOnlyCard(
                         item = item,
                         tick = tick,
@@ -962,7 +1179,7 @@ private fun WatchTab(
                     SectionLabel("与手机一致 ${consistent.size} 条")
                     Spacer(Modifier.height(4.dp))
                 }
-                items(consistent, key = { "s-" + it.id }) { item ->
+                items(consistent, key = { "s-" + it.id }, contentType = { "consistent" }) { item ->
                     ConsistentRow(item = item, tick = tick)
                     Hairline()
                 }

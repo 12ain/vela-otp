@@ -113,6 +113,8 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 0.3.0 伴生端：Tab 栏（验证码/手表/设置）、条目面板编辑、`watch`/`synced` 同步状态、单条 merge 推送、应用锁（PBKDF2 120k）。真机验证锁屏/解锁/三页签，`adb` 脚本测试后记得删除 `shared_prefs/velaotp_lock.xml`。
 - 0.4.0（双向）：手表 0.3.0 新增 `velaotp.query`/`delete` 并以 `velaotp.state` 回传；手机 0.4.0 用 `MessageApi.addListener` 接收并渲染独立「手表」视图（对账、冲突、仅手表迁移）。**两端必须成对升级**：旧手表不会回应查询，旧手机忽略 state。Vela 模拟器无 `system.interconnect`，双向链路只能在真机验证：手机「手表」页点「读取手表」应提示「已读取手表 N 条」。
 - 注入演示数据做截图时，**先备份 `shared_prefs/velaotp_entries.xml` 再覆盖，结束后原样还原并校验哈希**；该文件同时存有快照键 `snapshot_at` / `snapshot_items`。
+- 0.5.0 编译变体：`assembleDebug`（可 `run-as` 注入调试数据，Compose 未优化、滚动偏慢）与 `assembleRelease`（同签名可覆盖安装、性能好，但不可 `run-as`）。改数据前先装 debug，验证完再装回 release。
+- 刷机/卸载会清空 `@system.storage`，手表 PIN 与条目库将丢失，需重新建库并推送。
 - 0.3.1 性能修复（实测数据来自 Vela 5 模拟器与真机 `dumpsys gfxinfo`）：
   - 手表列表空白的根因：`<scroll>` 内 `<div for>` + 条件子节点在 Vela 上不渲染条目，改为 `<list>` + `<list-item for>`（固定 `style="height: {{$item.h}}px"`，分组头 38、卡片 96）。
   - 手表卡顿的根因：`setInterval(1s)` 每次都全量重算 13 条 TOTP（模拟器单次 `refreshRows` 约 1.7s，线程被占满）。改为 `cachedTokenState` 按时间步缓存 + 完成后再排下一次的 `setTimeout`，详情页从 200ms 改为 1s。

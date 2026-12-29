@@ -66,6 +66,9 @@
 | `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
 | `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储（含手机侧字段 `watch`、`synced`） |
 | `model/TotpEntry.kt` | 条目模型；`fingerprint()` 覆盖表盘展示的全部字段，`syncState` 派生 已同步 / 待推送 / 仅本机 |
+| `model/EntryFilter.kt` | 手机端搜索与筛选（纯函数）：按名称/账号/分类分词匹配 + 状态/分类过滤 |
+| `data/QrPayload.kt` | ZXing 本地解码二维码亮度平面 → otpauth URI → 新条目（watch=true、synced=""，未处理） |
+| `ui/QrScanner.kt` | 全屏扫码：CameraX Preview + ImageAnalysis（Y 平面按旋转角校正后解码），运行时申请 CAMERA |
 | `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
 | `data/AppLock.kt` | 应用锁：`PinCrypto`（PBKDF2-HMAC-SHA256 120k 轮、随机 16 字节盐、常量时间比较，纯 JVM 可单测）+ SharedPreferences 哈希存储 |
 | `ui/CompanionScreen.kt` | 三个 Tab（验证码 / 手表 / 设置）、卡片列表与实时倒计时、推送状态机（全部 replace / 单条 merge / 清空） |
@@ -95,3 +98,5 @@
 | `watch`、`synced` 不进入协议 | `SyncPayload` 逐字段手写 JSON，手机侧字段不会泄漏到手表；手表端 `normalizeItem` 也忽略未知字段 |
 | 剪贴板导出不算「已同步」 | 该通道无法确认送达，只有 `xms` 直连成功回调后才写入 `synced` |
 | 条目库分块存储 | 防 Vela KV 单值长度限制（虽然 2026-12-29 的写入失败真因是 `sealWithMaster` 缺 IV，见 security.md） |
+| 扫码用 CameraX + ZXing core | 全离线、不依赖 Google Play Services；解码的核心逻辑做成纯 JVM 函数并用真实生成的二维码做单测 |
+| 手机端存储不加密（仅应用锁门禁） | 与 Bitwarden 同级信任模型：手机是既有可信终端；手表侧才做静态加密 |
