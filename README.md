@@ -1,7 +1,8 @@
 # vela-otp
 
 在 **Redmi Watch 6（Xiaomi Vela / HyperOS 3）** 上离线查看 TOTP 验证码的开源方案：
-一个带 PIN 锁与静态加密的 Vela 快应用（`.rpk`），配一个负责导入与同步的 Android 伴生端。
+一个带 PIN 锁与静态加密的 Vela 快应用（`.rpk`），配一个 Android 伴生端（同样可独立当验证器用）。
+两端应用名均为「腕上验证器」，包名 `dev.velaotp.app` 保持一致以通过 `interconnect` 的同包名校验。
 
 > 定位：复刻 Apple Watch 上 Bitwarden 的「抬腕看 2FA」体验。**只放 TOTP，不放密码。**
 
@@ -30,6 +31,8 @@ vela-otp/
 | 算法覆盖 | TOTP：SHA-1 / SHA-256 / SHA-512，6/8 位，任意周期（默认 30s） |
 | 锁定策略 | 打开即要求 PIN；退到后台立即上锁；连续输错 5 次清空本地数据 |
 | 检索 | 置顶收藏 → 最近使用 → 全部列表（按分类分组） |
+| 手机端本机算码 | 伴生端用 `javax.crypto` 实现同一套 RFC 6238 TOTP：列表内实时出码、倒计时条、点击复制（Android 13+ 标记为敏感剪贴板内容）；导入后不依赖手表即可使用 |
+| 同步 | 手机端底部常驻「推送到手表」；载荷与手表端一致（协议 v1），推送不影响本机查看 |
 | 字体大小 | 应用内「标准 / 大（默认）/ 超大」三档（Vela 未暴露系统字号 API，见 docs/development.md） |
 | 依赖 | 无运行时第三方依赖；手表端不联网（`fetch` 未申请） |
 
@@ -57,7 +60,7 @@ python3 tools/bw2otpauth.py --help
 cd android-companion && ./gradlew assembleDebug
 ```
 
-## 当前状态（0.1.0）
+## 当前状态（手表端 0.1.0 / 手机端 0.2.0）
 
 本机已验证：
 
@@ -66,7 +69,7 @@ cd android-companion && ./gradlew assembleDebug
 | 手表端算法/协议 `cd watch-app && node test/run.mjs` | 22 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证） |
 | 转换工具 `python3 -m unittest discover -s tests` | 16 项通过 |
 | 手表端构建 `npm run build`（aiot-toolkit 2.0.5） | 通过，产出 `dist/dev.velaotp.app.debug.0.1.0.rpk` |
-| 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 17 项单测通过，产出 Debug APK |
+| 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 26 项单测通过（含 9 项 RFC 6238 TOTP 向量），产出 Debug APK |
 | 一键检查 | `./scripts/check.sh`（`SKIP_ANDROID=1` 可跳过安卓） |
 
 待在 Redmi Watch 6 真机验证（清单见 [docs/development.md](docs/development.md)）：432×514 布局与冷启动耗时、

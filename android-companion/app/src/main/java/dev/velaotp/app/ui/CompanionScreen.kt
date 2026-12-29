@@ -1,18 +1,23 @@
 package dev.velaotp.app.ui
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,16 +57,20 @@ import androidx.compose.ui.unit.sp
 import dev.velaotp.app.data.BitwardenImporter
 import dev.velaotp.app.data.EntryStore
 import dev.velaotp.app.model.TotpEntry
+import dev.velaotp.app.otp.Totp
 import dev.velaotp.app.sync.SyncPayload
 import dev.velaotp.app.sync.Transports
 import dev.velaotp.app.sync.WatchTransport
+import kotlinx.coroutines.delay
 
 private const val TONE_IDLE = "idle"
 private const val TONE_OK = "ok"
 private const val TONE_ERR = "err"
+private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 /**
- * Companion screen: turn a Bitwarden export into entries, then push them to the watch.
+ * One screen, two jobs: a local TOTP viewer (codes tick in place, tap to copy) and the sync
+ * source for the watch (push button pinned to the bottom so it never hides behind a long list).
  * Edge-to-edge with WindowInsets.safeDrawing so content never sits under the status or nav bar.
  */
 @Composable
@@ -69,10 +79,21 @@ fun CompanionScreen() {
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val store = remember { EntryStore(context) }
     var entries by remember { mutableStateOf(store.load()) }
-    var message by remember { mutableStateOf("导入 Bitwarden 未加密导出或 otpauth 文本，再把条目推到手表") }
+    var message by remember {
+        mutableStateOf("导入 Bitwarden 未加密导出或 otpauth 文本后，可直接在本机查看验证码，也可推送到手表")
+    }
     var tone by remember { mutableStateOf(TONE_IDLE) }
     val transports = remember { Transports.load(context) }
     var transportId by remember { mutableStateOf(transports.first().id) }
+
+    // One tick per wall-clock second, aligned so the countdown flips when the code does.
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L - (System.currentTimeMillis() % 1000L) + 20L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     fun persist(next: List<TotpEntry>) {
         entries = next
@@ -87,6 +108,16 @@ fun CompanionScreen() {
                 message = if (ok) text else "推送失败：$text"
             }
         }
+    }
+
+    fun copyCode(entry: TotpEntry, code: String, remaining: Int) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText("验证码", code)
+        // Mark as sensitive so Android 13+ hides the code in the clipboard preview.
+        clip.description.extras = PersistableBundle().apply { putBoolean(IS_SENSITIVE, true) }
+        clipboard.setPrimaryClip(clip)
+        tone = TONE_OK
+        message = "已复制 ${entry.issuer} 的验证码（${remaining} 秒后刷新）"
     }
 
     fun importText(text: String) {
@@ -113,8 +144,8 @@ fun CompanionScreen() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
-            message = "已取消选择文件"
             tone = TONE_IDLE
+            message = "已取消选择文件"
             return@rememberLauncherForActivityResult
         }
         val text = runCatching {
@@ -128,6 +159,8 @@ fun CompanionScreen() {
         importText(text)
     }
 
+    val pickFile: () -> Unit = { picker.launch(arrayOf("application/json", "text/plain", "*/*")) }
+
     fun importFromClipboard() {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
@@ -140,130 +173,113 @@ fun CompanionScreen() {
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = VelaPalette.Ink) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 28.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            item { BrandBar() }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp)
+            ) {
+                item { BrandBar() }
 
-            item {
-                Spacer(Modifier.height(30.dp))
-                Readout(entries.size, message, tone)
-                Spacer(Modifier.height(20.dp))
-                Hairline()
-                Spacer(Modifier.height(18.dp))
-                PushButton(enabled = entries.isNotEmpty(), count = entries.size) {
-                    push(SyncPayload.encode(entries))
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(26.dp))
-                SectionLabel("传输通道")
-                Spacer(Modifier.height(10.dp))
-                TransportPicker(
-                    transports = transports,
-                    selectedId = transportId,
-                    onSelect = { transportId = it }
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = transportHint(transportId),
-                    style = body(13, VelaPalette.TextMid, lineHeight = 19)
-                )
-            }
-
-            item {
-                Spacer(Modifier.height(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("导入文件", Modifier.weight(1f)) {
-                        picker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }
-                    SecondaryButton("从剪贴板导入", Modifier.weight(1f)) {
-                        importFromClipboard()
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "支持 Bitwarden 未加密导出（.json）与每行一个 otpauth:// 的文本",
-                    style = body(12, VelaPalette.TextLo, lineHeight = 18)
-                )
-            }
-
-            item {
-                Spacer(Modifier.height(28.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text("条目", style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            entries.size.toString(),
-                            style = mono(14, VelaPalette.TextLo),
-                            modifier = Modifier.padding(bottom = 2.dp)
+                item {
+                    Spacer(Modifier.height(26.dp))
+                    Header(
+                        count = entries.size,
+                        showLinks = entries.isNotEmpty(),
+                        onPickFile = pickFile,
+                        onClipboard = { importFromClipboard() }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = message,
+                        style = body(
+                            14,
+                            when (tone) {
+                                TONE_OK -> VelaPalette.Mint
+                                TONE_ERR -> VelaPalette.Coral
+                                else -> VelaPalette.TextMid
+                            },
+                            lineHeight = 21
                         )
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Hairline()
+                }
+
+                if (entries.isEmpty()) {
+                    item {
+                        EmptyState(onPickFile = pickFile, onClipboard = { importFromClipboard() })
                     }
-                    if (entries.isNotEmpty()) {
+                } else {
+                    items(entries, key = { it.id }) { entry ->
+                        EntryRow(
+                            entry = entry,
+                            nowMs = nowMs,
+                            onCopy = { code, remaining -> copyCode(entry, code, remaining) },
+                            onTogglePin = {
+                                persist(entries.map { if (it.id == entry.id) it.copy(pinned = !it.pinned) else it })
+                            },
+                            onDelete = {
+                                persist(entries.filterNot { it.id == entry.id })
+                                tone = TONE_IDLE
+                                message = "已移除 ${entry.issuer}（手表端条目需重新推送后更新）"
+                            }
+                        )
+                        Hairline()
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(22.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        if (entries.isNotEmpty()) {
+                            Text(
+                                "清空本机列表",
+                                style = body(13, VelaPalette.TextMid),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        persist(emptyList())
+                                        tone = TONE_IDLE
+                                        message = "已清空本机列表（不影响手表上已同步的条目）"
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                            )
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
                         Text(
-                            "清空本机",
-                            style = body(13, VelaPalette.TextMid),
+                            "清空手表上的条目",
+                            style = body(13, VelaPalette.Coral),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    persist(emptyList())
-                                    tone = TONE_IDLE
-                                    message = "已清空本机列表（不影响手表上已同步的条目）"
-                                }
+                                .clickable { push(SyncPayload.encodeClear()) }
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                Hairline()
-            }
-
-            if (entries.isEmpty()) {
-                item { EmptyState() }
-            } else {
-                items(entries, key = { it.id }) { entry ->
-                    EntryRow(
-                        entry = entry,
-                        onTogglePin = {
-                            persist(entries.map { if (it.id == entry.id) it.copy(pinned = !it.pinned) else it })
-                        },
-                        onDelete = {
-                            persist(entries.filterNot { it.id == entry.id })
-                            tone = TONE_IDLE
-                            message = "已移除 ${entry.issuer}（手表端条目需重新推送后更新）"
-                        }
-                    )
-                    Hairline()
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(26.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        "清空手表上的条目",
-                        style = body(14, VelaPalette.Coral),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { push(SyncPayload.encodeClear()) }
-                            .padding(vertical = 6.dp)
+                        text = transportHint(transportId),
+                        style = body(12, VelaPalette.TextLo, lineHeight = 18)
                     )
-                    Text("不删除手机端列表", style = body(12, VelaPalette.TextLo))
                 }
             }
+
+            SyncFooter(
+                transports = transports,
+                selectedId = transportId,
+                onSelect = { transportId = it },
+                enabled = entries.isNotEmpty(),
+                count = entries.size,
+                onPush = { push(SyncPayload.encode(entries)) }
+            )
         }
     }
 }
@@ -278,49 +294,204 @@ private fun BrandBar() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = CircleShape, color = VelaPalette.Mint, modifier = Modifier.size(8.dp)) {}
             Spacer(Modifier.width(9.dp))
-            Text("vela-otp", style = mono(15, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+            Text("腕上验证器", style = body(16, VelaPalette.TextHi, weight = FontWeight.SemiBold))
             Spacer(Modifier.width(8.dp))
-            Text("伴生端", style = body(13, VelaPalette.TextMid))
+            Text("手机端", style = body(13, VelaPalette.TextMid))
         }
-        Text("v0.1.0", style = mono(12, VelaPalette.TextLo))
+        Text("v0.2.0", style = mono(12, VelaPalette.TextLo))
     }
 }
 
 @Composable
-private fun Readout(count: Int, message: String, tone: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+private fun Header(count: Int, showLinks: Boolean, onPickFile: () -> Unit, onClipboard: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = count.toString(),
-                style = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 64.sp,
-                    lineHeight = 64.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-2).sp,
-                    color = VelaPalette.TextHi
-                )
+                "验证码",
+                style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi)
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                "条待同步",
-                style = body(15, VelaPalette.TextMid),
-                modifier = Modifier.padding(bottom = 11.dp)
+                count.toString(),
+                style = mono(15, VelaPalette.TextLo),
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = message,
-            style = body(
-                14,
-                when (tone) {
-                    TONE_OK -> VelaPalette.Mint
-                    TONE_ERR -> VelaPalette.Coral
-                    else -> VelaPalette.TextMid
-                },
-                lineHeight = 21
+        if (showLinks) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderLink("导入文件", onPickFile)
+                Spacer(Modifier.width(4.dp))
+                HeaderLink("剪贴板", onClipboard)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderLink(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = body(13, VelaPalette.TextMid, weight = FontWeight.Medium),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun EntryRow(
+    entry: TotpEntry,
+    nowMs: Long,
+    onCopy: (String, Int) -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit
+) {
+    // Recompute once per second per entry; the code is a pure function of (secret, second).
+    val code = remember(entry.secret, entry.algorithm, entry.digits, entry.period, nowMs / 1000L) {
+        Totp.code(entry, nowMs)
+    }
+    val remaining = Totp.remainingSeconds(entry.period, nowMs)
+    val fraction = Totp.remainingFraction(entry.period, nowMs)
+    val expiring = Totp.isExpiring(entry.period, nowMs)
+    val accent = if (expiring) VelaPalette.Coral else VelaPalette.Mint
+    val meta = metaText(entry)
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 5.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onCopy(code, remaining) },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.pinned) {
+                        Surface(shape = CircleShape, color = VelaPalette.Mint, modifier = Modifier.size(5.dp)) {}
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = entry.issuer,
+                        style = TextStyle(fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, color = VelaPalette.TextHi),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (entry.account.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = entry.account,
+                        style = mono(13, VelaPalette.TextMid),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (meta.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(text = meta, style = mono(12, VelaPalette.TextLo), maxLines = 1)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = Totp.group(code),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 30.sp,
+                        lineHeight = 34.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        color = if (expiring) VelaPalette.Coral else VelaPalette.TextHi
+                    )
+                )
+                Spacer(Modifier.height(7.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(84.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(VelaPalette.Hair)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fraction)
+                                .background(accent)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${remaining}s",
+                        style = mono(12, if (expiring) VelaPalette.Coral else VelaPalette.TextLo)
+                    )
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (entry.pinned) "取消置顶" else "置顶",
+                style = body(12, if (entry.pinned) VelaPalette.Mint else VelaPalette.TextLo),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onTogglePin)
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
             )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "移除",
+                style = body(12, VelaPalette.TextLo),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDelete)
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(onPickFile: () -> Unit, onClipboard: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 30.dp)) {
+        Text("还没有验证码", style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = VelaPalette.TextHi))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "导入 Bitwarden 未加密导出或 otpauth 文本后，条目会显示在这里：本机直接算码，也可以推送到手表。",
+            style = body(14, VelaPalette.TextMid, lineHeight = 21)
         )
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton("导入文件", Modifier.weight(1f), onPickFile)
+            SecondaryButton("从剪贴板导入", Modifier.weight(1f), onClipboard)
+        }
+    }
+}
+
+@Composable
+private fun SyncFooter(
+    transports: List<WatchTransport>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    enabled: Boolean,
+    count: Int,
+    onPush: () -> Unit
+) {
+    Surface(color = VelaPalette.Ink, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Hairline()
+            Column(modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 14.dp)) {
+                if (transports.size > 1) {
+                    TransportPicker(transports = transports, selectedId = selectedId, onSelect = onSelect)
+                    Spacer(Modifier.height(10.dp))
+                }
+                PushButton(enabled = enabled, count = count, onClick = onPush)
+            }
+        }
     }
 }
 
@@ -329,7 +500,7 @@ private fun PushButton(enabled: Boolean, count: Int, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(58.dp),
+        modifier = Modifier.fillMaxWidth().height(56.dp),
         shape = RoundedCornerShape(18.dp),
         contentPadding = PaddingValues(horizontal = 20.dp),
         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
@@ -355,32 +526,7 @@ private fun PushButton(enabled: Boolean, count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    Text(text, style = body(13, VelaPalette.TextLo, weight = FontWeight.Medium))
-}
-
-@Composable
 private fun TransportPicker(transports: List<WatchTransport>, selectedId: String, onSelect: (String) -> Unit) {
-    val only = transports.singleOrNull()
-    if (only != null) {
-        // Only one transport available: show it as a quiet info row, nothing to choose.
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = VelaPalette.Panel,
-            border = BorderStroke(1.dp, VelaPalette.Hair),
-            modifier = Modifier.fillMaxWidth().height(46.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(shape = CircleShape, color = VelaPalette.Mint, modifier = Modifier.size(7.dp)) {}
-                Spacer(Modifier.width(9.dp))
-                Text(only.displayName, style = body(14, VelaPalette.TextHi, weight = FontWeight.Medium))
-            }
-        }
-        return
-    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         transports.forEach { transport ->
             val selected = transport.id == selectedId
@@ -390,7 +536,7 @@ private fun TransportPicker(transports: List<WatchTransport>, selectedId: String
                 border = BorderStroke(1.dp, if (selected) VelaPalette.Mint.copy(alpha = 0.55f) else VelaPalette.Hair),
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
+                    .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onSelect(transport.id) }
             ) {
@@ -435,82 +581,23 @@ private fun SecondaryButton(label: String, modifier: Modifier = Modifier, onClic
 }
 
 @Composable
-private fun EmptyState() {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 34.dp, bottom = 8.dp)) {
-        Text("还没有条目", style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = VelaPalette.TextHi))
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "导入 Bitwarden 导出或 otpauth 文本后，条目会出现在这里，再由你确认推送到手表。",
-            style = body(14, VelaPalette.TextMid, lineHeight = 21)
-        )
-    }
-}
-
-@Composable
-private fun EntryRow(entry: TotpEntry, onTogglePin: () -> Unit, onDelete: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.issuer,
-                    style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = VelaPalette.TextHi),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-            }
-            if (entry.account.isNotEmpty()) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = entry.account,
-                    style = mono(13, VelaPalette.TextMid),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${entry.algorithm}  ${entry.digits} 位  ${entry.period} 秒",
-                    style = mono(12, VelaPalette.TextLo)
-                )
-                if (entry.category.isNotEmpty() && entry.category != "默认") {
-                    Spacer(Modifier.width(10.dp))
-                    Text(entry.category, style = body(12, VelaPalette.TextLo))
-                }
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = if (entry.pinned) "取消置顶" else "置顶",
-            style = body(13, if (entry.pinned) VelaPalette.Mint else VelaPalette.TextMid),
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onTogglePin)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-        )
-        Text(
-            text = "移除",
-            style = body(13, VelaPalette.TextLo),
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDelete)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-        )
-    }
-}
-
-@Composable
 private fun Hairline() {
     HorizontalDivider(thickness = 1.dp, color = VelaPalette.Hair)
 }
 
+/** Non-default algorithm / digits / period / category only; a plain SHA-1 6-digit 30s entry shows nothing. */
+private fun metaText(entry: TotpEntry): String {
+    val parts = ArrayList<String>(4)
+    if (entry.algorithm != "SHA1") parts.add(entry.algorithm)
+    if (entry.digits != 6) parts.add("${entry.digits} 位")
+    if (entry.period != 30) parts.add("${entry.period} 秒")
+    if (entry.category.isNotEmpty() && entry.category != "默认") parts.add(entry.category)
+    return parts.joinToString(" · ")
+}
+
 private fun transportHint(id: String): String =
     if (id == "xms") {
-        "通过小米穿戴服务把载荷直接发给手表，推送时手表端需要保持解锁。"
+        "经小米穿戴服务直连手表；推送时手表端需要保持解锁。清空手表不影响本机列表。"
     } else {
         "把同步载荷复制到剪贴板，交给推送工具发给手表。载荷含明文 Secret，用完请清空剪贴板。"
     }

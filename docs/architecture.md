@@ -7,7 +7,7 @@
 │  Bitwarden 导出 JSON / otpauth 文本                               │
 │        │                                                          │
 │        ▼                                                          │
-│  android-companion  ── 解析、去重、生成同步载荷（协议 v1）         │
+│  android-companion  ── 解析、去重、本机算码（RFC 6238）、生成同步载荷 │
 │        │  WatchTransport（XMS 穿戴 SDK，同包名 + 同签名）           │
 └────────┼──────────────────────────────────────────────────────────┘
          │  system.interconnect（JSON 字符串）
@@ -50,7 +50,8 @@
 
 1. 用户从 Bitwarden 导出未加密 JSON，经 `tools/bw2otpauth.py` 或 Android 伴生端导入，
    抽取 `login.totp`（`otpauth://` URI）→ 规范化条目。
-2. 伴生端生成协议 v1 载荷，经 `interconnect` 发给手表快应用（同包名 `dev.velaotp.app`）。
+2. 条目导入后即可在手机端本机出码（列表每秒刷新，点击复制），也可由伴生端生成协议 v1 载荷，
+   经 `interconnect` 发给手表快应用（同包名 `dev.velaotp.app`）。
 3. 手表端 `protocol.js` 校验后写入内存待落盘列表；若尚未设置 PIN，先提示设置 PIN 再保存
    （未设置前不允许写入明文）。
 4. 之后每次解锁都在内存解密，退出/切后台即清空内存。
@@ -62,6 +63,7 @@
 | `data/OtpAuthParser.kt` | 解析 otpauth URI；默认值与校验规则同 `protocol.js` / `bw2otpauth.py`，id 规则三端一致 |
 | `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
 | `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储 |
+| `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
 | `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
 | `sync/WatchTransport.kt` | 传输接口、`ExportTransport`（剪贴板兜底，始终可用）、`Transports` 反射加载 |
 | `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |
@@ -78,3 +80,5 @@
 | 不申请 `fetch` 网络能力 | 减少攻击面；TOTP 离线可算 |
 | PIN 退后台即锁 | Vela 快应用无系统级锁屏校验 API，只能应用层把关 |
 | 载荷明文过 BLE | 与社区既有实现同信任域；端到端加密列入路线图 |
+| 手机端算码用 `javax.crypto` 而非复用 JS | 平台自带 HMAC 更快且可直接在 JVM 单测；两端共用 RFC 6238 向量保证结果一致（同 secret/时间必得同码） |
+| 保留 `applicationId = dev.velaotp.app`，只改显示名 | 改包名会破坏与 RPK 的同包名 + 同签名校验，直连推送会再次报 `fingerprint verify failed` |
