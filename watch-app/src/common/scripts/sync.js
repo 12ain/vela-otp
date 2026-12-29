@@ -13,6 +13,30 @@ let connection = null
 let listener = null
 let probeDone = false
 
+const ERROR_TEXT = {
+  locked: '上次推送时手表未解锁，请解锁后重新推送',
+  unsupported_version: '手机端协议版本不兼容',
+  payload_too_large: '同步数据过大，已拒绝',
+  too_many_items: '条目数超过 200，已拒绝',
+  bad_json: '同步数据格式错误',
+  bad_payload: '同步数据格式错误',
+  missing_items: '同步数据缺少条目',
+  bad_mode: '同步模式不支持',
+  storage_error: '手表存储写入失败',
+  interconnect_error: '与手机的连接异常'
+}
+
+// Human readable text for an error code; storage errors may carry a platform code ("storage_error:5").
+export function describeError(code) {
+  if (!code) return ''
+  const text = String(code)
+  const sep = text.indexOf(':')
+  const key = sep >= 0 ? text.slice(0, sep) : text
+  const detail = sep >= 0 ? text.slice(sep + 1) : ''
+  const base = ERROR_TEXT[key] || ('同步失败：' + key)
+  return detail ? base + '（代码 ' + detail + '）' : base
+}
+
 function getConnection() {
   if (connection) return connection
   if (probeDone) return null
@@ -69,17 +93,18 @@ function handleMessage(raw) {
     return
   }
   const applied = protocol.applySync(session.getItems(), message)
-  store.updateItems(applied.items, function (ok) {
+  store.updateItems(applied.items, function (ok, code) {
+    const error = ok ? '' : ('storage_error' + (code == null || code === '' ? '' : ':' + code))
     store.getRecent(function (recent) {
       store.setRecent(pruneRecent(recent, applied.items), function () {
         store.saveMeta(
           {
             lastSyncAt: message.sentAt || Date.now(),
             lastSyncCount: applied.accepted,
-            lastSyncError: ok ? '' : 'storage_error'
+            lastSyncError: error
           },
           function () {
-            notify({ error: ok ? '' : 'storage_error' })
+            notify({ error: error })
           }
         )
       })

@@ -82,12 +82,15 @@ export function seal(items, pin, options) {
 }
 
 // Re-seals with an already derived master key (used while unlocked, so the PIN need not be kept in memory).
+// A fresh random IV is generated when the caller does not supply one (store.persistSession relies on
+// this); passing iv=undefined into AES crashed every post-unlock save with "storage_error".
 export function sealWithMaster(items, master, salt, rounds, iv) {
   const keys = deriveKeys(master)
+  const nonce = iv || randomBytes(IV_LEN)
   const plaintext = utf8Encode(JSON.stringify(items))
-  const ct = aes256CbcEncrypt(keys.encKey, iv, plaintext)
+  const ct = aes256CbcEncrypt(keys.encKey, nonce, plaintext)
   const saltB64 = bytesToBase64(salt)
-  const ivB64 = bytesToBase64(iv)
+  const ivB64 = bytesToBase64(nonce)
   const ctB64 = bytesToBase64(ct)
   const mac = hmacSha256(keys.macKey, macInput(saltB64, rounds, ivB64, ctB64))
   return {

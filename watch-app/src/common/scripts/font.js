@@ -6,12 +6,15 @@
 import storage from '@system.storage'
 
 export const FONT_KEY = 'vo_font_size'
-export const DEFAULT_FONT_ID = 'big'
+export const DEFAULT_FONT_ID = 'std'
 
+// 2026-12-29: every tier moved up one step. The old "大" (1.18) is now the baseline ("标准");
+// 1.0 was too small on the 1.6" 432x514 panel. Old stored ids keep working: someone who had
+// explicitly picked "大" now gets the bigger step, which is the intended "one level up" shift.
 export const FONT_LEVELS = [
-  { id: 'std', label: '标准', scale: 1.0 },
-  { id: 'big', label: '大', scale: 1.18 },
-  { id: 'xl', label: '超大', scale: 1.36 }
+  { id: 'std', label: '标准', scale: 1.18 },
+  { id: 'big', label: '大', scale: 1.36 },
+  { id: 'xl', label: '超大', scale: 1.5 }
 ]
 
 export function scaleFor(id) {

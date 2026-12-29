@@ -19,10 +19,41 @@ fs.writeFileSync(path.join(tmpDir, 'package.json'), '{"type":"module"}\n')
 for (const name of fs.readdirSync(srcDir)) {
   if (!name.endsWith('.js')) continue
   // Vela quick-app code uses extensionless relative imports; Node ESM requires the extension.
+  // @system.storage is replaced by an in-memory mock so the storage layer can be tested too.
   const code = fs.readFileSync(path.join(srcDir, name), 'utf8')
     .replace(/(from\s+['"])(\.{1,2}\/[^'"]+?)(['"])/g, (m, a, spec, b) => a + (spec.endsWith('.js') ? spec : spec + '.js') + b)
+    .replace(/from\s+['"]@system\.storage['"]/g, "from './mock_storage.js'")
   fs.writeFileSync(path.join(tmpDir, name), code)
 }
+fs.writeFileSync(path.join(tmpDir, 'mock_storage.js'), `
+const data = {}
+const meta = { maxValueLength: 0, failWrites: false, writes: 0 }
+export default {
+  get(opts) {
+    const v = Object.prototype.hasOwnProperty.call(data, opts.key) ? data[opts.key] : opts.default
+    setTimeout(() => { if (opts.success) opts.success(v == null ? '' : v) }, 0)
+  },
+  set(opts) {
+    meta.writes++
+    const value = String(opts.value)
+    if (meta.failWrites || (meta.maxValueLength > 0 && value.length > meta.maxValueLength)) {
+      setTimeout(() => { if (opts.fail) opts.fail('mock', 5) }, 0)
+      return
+    }
+    if (value === '') delete data[opts.key]
+    else data[opts.key] = value
+    setTimeout(() => { if (opts.success) opts.success() }, 0)
+  },
+  __reset(maxLen) {
+    for (const k of Object.keys(data)) delete data[k]
+    meta.maxValueLength = maxLen || 0
+    meta.failWrites = false
+    meta.writes = 0
+  },
+  __dump() { return Object.assign({}, data) },
+  __meta: meta
+}
+`)
 
 const load = (name) => import(pathToFileURL(path.join(tmpDir, name)).href)
 const sha = await load('sha.js')
@@ -341,6 +372,102 @@ test('pushRecent / pruneRecent', () => {
   eq(state.pushRecent(['a', 'b', 'c'], 'b'), ['b', 'a', 'c'])
   eq(state.pushRecent(['a', 'b', 'c', 'd', 'e'], 'f'), ['f', 'a', 'b', 'c', 'd'])
   eq(state.pruneRecent(['a', 'x', 'b'], [{ id: 'a' }, { id: 'b' }]), ['a', 'b'])
+})
+
+console.log('storage layer')
+
+const storageMock = (await load('mock_storage.js')).default
+const store = await load('store.js')
+const session = await load('session.js')
+
+const cb1 = (invoke) => new Promise((resolve) => invoke((...args) => resolve(args)))
+async function testAsync(name, fn) {
+  try {
+    await fn()
+    passed++
+    console.log('  ok  ' + name)
+  } catch (error) {
+    failed++
+    console.error('FAIL  ' + name + '\n      ' + (error && error.stack ? error.stack.split('\n').slice(0, 4).join('\n      ') : error))
+  }
+}
+const item = (i) => ({
+  id: 'id' + i,
+  issuer: 'Service ' + i,
+  account: 'user' + i + '@example.com',
+  secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+  algorithm: 'SHA1', digits: 6, period: 30, category: '默认', pinned: false
+})
+
+// Simulates the Redmi Watch 6 failure: a single storage value longer than 4096 chars is rejected.
+await testAsync('vault larger than one storage value is chunked and can be unlocked again', async () => {
+  storageMock.__reset(4096)
+  const created = (await cb1((cb) => store.createVault('123456', cb)))[0]
+  eq(created.ok, true)
+  const items = Array.from({ length: 40 }, (_, i) => item(i))
+  const saved = (await cb1((cb) => store.updateItems(items, cb)))[0]
+  eq(saved, true)
+  const dump = storageMock.__dump()
+  ok(dump.vo_vault_n === '6' || parseInt(dump.vo_vault_n, 10) >= 4, 'chunk count published: ' + dump.vo_vault_n)
+  ok(!('vo_vault' in dump), 'legacy single key cleared after chunked write')
+  for (const [k, v] of Object.entries(dump)) {
+    if (/^vo_vault_\d+$/.test(k)) ok(v.length <= 1500, k + ' chunk too long: ' + v.length)
+  }
+  session.lock()
+  const unlocked = (await cb1((cb) => store.unlock('123456', cb)))[0]
+  eq(unlocked.ok, true)
+  eq(unlocked.items.length, 40)
+  eq(unlocked.items[39].issuer, 'Service 39')
+})
+
+await testAsync('legacy single-key vault written by 0.1.0 still unlocks', async () => {
+  storageMock.__reset(0)
+  const legacy = vault.seal([item(1), item(2)], '123456')
+  const mock = storageMock.__dump()
+  void mock
+  // seed via a direct set on the mock (no chunk manifest present)
+  await new Promise((resolve) => storageMock.set({ key: 'vo_vault', value: JSON.stringify(legacy), success: resolve }))
+  session.lock()
+  const unlocked = (await cb1((cb) => store.unlock('123456', cb)))[0]
+  eq(unlocked.ok, true)
+  eq(unlocked.items.length, 2)
+})
+
+await testAsync('failed chunk write keeps the previous vault and reports the platform code', async () => {
+  storageMock.__reset(4096)
+  await cb1((cb) => store.createVault('123456', cb))
+  const first = Array.from({ length: 30 }, (_, i) => item(i))
+  eq((await cb1((cb) => store.updateItems(first, cb)))[0], true)
+
+  storageMock.__meta.failWrites = true
+  const second = [item(99)]
+  const failed = (await cb1((cb) => store.updateItems(second, cb)))
+  eq(failed[0], false)
+  eq(failed[1], 5)
+
+  storageMock.__meta.failWrites = false
+  session.lock()
+  const unlocked = (await cb1((cb) => store.unlock('123456', cb)))[0]
+  eq(unlocked.ok, true)
+  eq(unlocked.items.length, 30)
+  eq(unlocked.items[0].issuer, 'Service 0')
+})
+
+await testAsync('shrinking the vault drops stale chunks', async () => {
+  storageMock.__reset(4096)
+  await cb1((cb) => store.createVault('123456', cb))
+  await cb1((cb) => store.updateItems(Array.from({ length: 40 }, (_, i) => item(i)), cb))
+  const before = Object.keys(storageMock.__dump()).filter((k) => /^vo_vault_\d+$/.test(k)).length
+  ok(before >= 4, 'expected multiple chunks before shrink, got ' + before)
+  eq((await cb1((cb) => store.updateItems([item(1)], cb)))[0], true)
+  const dump = storageMock.__dump()
+  eq(dump.vo_vault_n, '1')
+  const after = Object.keys(dump).filter((k) => /^vo_vault_\d+$/.test(k))
+  eq(after, ['vo_vault_0'])
+  session.lock()
+  const unlocked = (await cb1((cb) => store.unlock('123456', cb)))[0]
+  eq(unlocked.ok, true)
+  eq(unlocked.items.length, 1)
 })
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed')

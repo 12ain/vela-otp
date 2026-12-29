@@ -47,8 +47,9 @@ import router from '@system.router'
 import * as session from '../../common/scripts/session'
 import * as store from '../../common/scripts/store'
 import * as font from '../../common/scripts/font'
+import * as sync from '../../common/scripts/sync'
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 
 export default {
   private: {
@@ -80,6 +81,10 @@ export default {
     this.notice = session.popNotice()
     this.itemCount = session.getItems().length
     store.loadMeta((meta) => {
+      if (meta.lastSyncError) {
+        this.syncText = sync.describeError(meta.lastSyncError)
+        return
+      }
       if (meta.lastSyncAt > 0) {
         const date = new Date(meta.lastSyncAt)
         const hh = date.getHours()

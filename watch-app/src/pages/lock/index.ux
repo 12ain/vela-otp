@@ -150,7 +150,7 @@ export default {
         } else {
           this.input = ''
           this.syncMasked()
-          this.errorText = '创建失败，请重试'
+          this.errorText = res.reason === 'storage_error' ? '存储写入失败，请重试' : '创建失败，请重试'
         }
       })
       return

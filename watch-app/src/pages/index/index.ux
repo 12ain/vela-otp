@@ -12,7 +12,7 @@
 
     <div class="empty" if="{{ rows.length === 0 }}">
       <text class="empty-title" style="font-size: {{ fs.emptyTitle }}px">还没有验证码</text>
-      <text class="empty-copy" style="font-size: {{ fs.emptyCopy }}px">保持解锁状态，从手机端 vela-otp 伴生端推送同步</text>
+      <text class="empty-copy" style="font-size: {{ fs.emptyCopy }}px">保持解锁状态，从手机端「腕上验证器」推送同步</text>
     </div>
 
     <scroll class="list" scroll-y="true" if="{{ rows.length > 0 }}">
@@ -42,19 +42,6 @@ import * as state from '../../common/scripts/state'
 import * as totp from '../../common/scripts/totp'
 import * as sync from '../../common/scripts/sync'
 import * as font from '../../common/scripts/font'
-
-const SYNC_ERROR_TEXT = {
-  locked: '上次推送时手表未解锁，请解锁后重新推送',
-  unsupported_version: '手机端协议版本不兼容',
-  payload_too_large: '同步数据过大，已拒绝',
-  too_many_items: '条目数超过 200，已拒绝',
-  bad_json: '同步数据格式错误',
-  bad_payload: '同步数据格式错误',
-  missing_items: '同步数据缺少条目',
-  bad_mode: '同步模式不支持',
-  storage_error: '手表存储写入失败',
-  interconnect_error: '与手机的连接异常'
-}
 
 export default {
   private: {
@@ -128,7 +115,7 @@ export default {
       return
     }
     if (evt && evt.error) {
-      this.notice = SYNC_ERROR_TEXT[evt.error] || ('同步失败：' + evt.error)
+      this.notice = sync.describeError(evt.error)
     } else {
       this.notice = ''
     }
@@ -146,7 +133,7 @@ export default {
         return
       }
       if (meta.lastSyncError) {
-        this.subline = SYNC_ERROR_TEXT[meta.lastSyncError] || ('同步失败：' + meta.lastSyncError)
+        this.subline = sync.describeError(meta.lastSyncError)
         return
       }
       if (meta.lastSyncAt > 0) {

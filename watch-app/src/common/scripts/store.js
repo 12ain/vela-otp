@@ -8,6 +8,7 @@ import { base64ToBytes } from './bytes'
 
 export const KEYS = {
   VAULT: 'vo_vault',
+  VAULT_CHUNKS: 'vo_vault_n',
   PIN_SET: 'vo_pin_set',
   PIN_LEN: 'vo_pin_len',
   PIN_FAIL: 'vo_pin_fail',
@@ -16,6 +17,14 @@ export const KEYS = {
 }
 
 export const META_VERSION = 1
+
+// The 2026-12-29 "storage_error" on the Redmi Watch 6 was a missing IV in vault.sealWithMaster
+// (fixed in vault.js), not a size limit. Chunking is kept as hardening: a vault with 13 entries is
+// ~5.4 KB and Vela's KV store has no documented per-value cap, so a future payload limit would fail
+// the same way. The envelope is split across vo_vault_0..vo_vault_{n-1} with vo_vault_n holding the
+// chunk count; `vo_vault` stays readable for vaults written by <= 0.1.0 and is cleared on next write.
+export const VAULT_CHUNK_SIZE = 1500
+const VAULT_CHUNK_PREFIX = 'vo_vault_'
 
 function get(key, cb) {
   storage.get({
@@ -37,8 +46,119 @@ function set(key, value, cb) {
     success: function () {
       if (cb) cb(true)
     },
-    fail: function () {
-      if (cb) cb(false)
+    fail: function (data, code) {
+      if (cb) cb(false, code)
+    }
+  })
+}
+
+function readVaultRaw(cb) {
+  get(KEYS.VAULT_CHUNKS, function (rawCount) {
+    const count = parseInt(rawCount, 10)
+    if (!isFinite(count) || count <= 0) {
+      // No chunk manifest: either a legacy single-key vault or nothing at all.
+      get(KEYS.VAULT, cb)
+      return
+    }
+    const parts = []
+    let index = 0
+    const next = function () {
+      if (index >= count) {
+        cb(parts.join(''))
+        return
+      }
+      get(VAULT_CHUNK_PREFIX + index, function (part) {
+        parts.push(part)
+        index++
+        next()
+      })
+    }
+    next()
+  })
+}
+
+// Writes chunks first, then publishes the count, so a failed chunk write leaves the previous vault
+// (and its count) untouched. Chunks left over from a larger previous vault are dropped.
+function writeVaultRaw(text, cb) {
+  const chunks = []
+  for (let i = 0; i < text.length; i += VAULT_CHUNK_SIZE) {
+    chunks.push(text.slice(i, i + VAULT_CHUNK_SIZE))
+  }
+  if (chunks.length === 0) chunks.push('')
+  let index = 0
+  const commit = function () {
+    get(KEYS.VAULT_CHUNKS, function (rawPrev) {
+      const prev = parseInt(rawPrev, 10) || 0
+      const stale = []
+      for (let i = chunks.length; i < prev; i++) stale.push(i)
+      const dropNext = function (pos) {
+        if (pos < stale.length) {
+          set(VAULT_CHUNK_PREFIX + stale[pos], '', function () {
+            dropNext(pos + 1)
+          })
+          return
+        }
+        set(KEYS.VAULT_CHUNKS, String(chunks.length), function (ok, code) {
+          if (!ok) {
+            if (cb) cb(false, code)
+            return
+          }
+          // Legacy 0.1.0 single-key copy is no longer authoritative once the count is published.
+          set(KEYS.VAULT, '', function () {
+            if (cb) cb(true)
+          })
+        })
+      }
+      dropNext(0)
+    })
+  }
+  const writeNext = function () {
+    if (index >= chunks.length) {
+      commit()
+      return
+    }
+    set(VAULT_CHUNK_PREFIX + index, chunks[index], function (ok, code) {
+      if (!ok) {
+        if (cb) cb(false, code)
+        return
+      }
+      index++
+      writeNext()
+    })
+  }
+  writeNext()
+}
+
+function removeVaultRaw(cb) {
+  get(KEYS.VAULT_CHUNKS, function (rawPrev) {
+    const prev = parseInt(rawPrev, 10) || 0
+    const dropNext = function (i) {
+      if (i < prev) {
+        set(VAULT_CHUNK_PREFIX + i, '', function () {
+          dropNext(i + 1)
+        })
+        return
+      }
+      set(KEYS.VAULT_CHUNKS, '', function () {
+        set(KEYS.VAULT, '', function () {
+          if (cb) cb()
+        })
+      })
+    }
+    dropNext(0)
+  })
+}
+
+function readVaultEnvelope(cb) {
+  readVaultRaw(function (raw) {
+    if (!raw) {
+      cb(null)
+      return
+    }
+    try {
+      cb(JSON.parse(raw))
+    } catch (error) {
+      cb(null)
     }
   })
 }
@@ -144,7 +264,11 @@ export function createVault(pin, cb) {
   }
   const salt = base64ToBytes(envelope.salt)
   const master = vault.deriveMaster(pin, salt, envelope.rounds)
-  setJSON(KEYS.VAULT, envelope, function () {
+  writeVaultRaw(JSON.stringify(envelope), function (ok, code) {
+    if (!ok) {
+      cb({ ok: false, reason: 'storage_error', code: code })
+      return
+    }
     set(KEYS.PIN_LEN, String(pin.length), function () {
       set(KEYS.PIN_SET, '1', function () {
         resetFailCounter(function () {
@@ -160,7 +284,7 @@ export function createVault(pin, cb) {
 
 // Attempts to unlock with `pin`. cb({ ok: true, items }) or cb({ ok: false, reason, remaining, wiped })
 export function unlock(pin, cb) {
-  getJSON(KEYS.VAULT, null, function (envelope) {
+  readVaultEnvelope(function (envelope) {
     if (!envelope) {
       cb({ ok: false, reason: 'novault', remaining: vault.MAX_FAILS })
       return
@@ -212,8 +336,8 @@ export function persistSession(cb) {
     if (cb) cb(false)
     return
   }
-  setJSON(KEYS.VAULT, envelope, function (ok) {
-    if (cb) cb(ok)
+  writeVaultRaw(JSON.stringify(envelope), function (ok, code) {
+    if (cb) cb(ok, code)
   })
 }
 
@@ -238,7 +362,11 @@ export function changePin(newPin, cb) {
   }
   const salt = base64ToBytes(envelope.salt)
   const master = vault.deriveMaster(newPin, salt, envelope.rounds)
-  setJSON(KEYS.VAULT, envelope, function () {
+  writeVaultRaw(JSON.stringify(envelope), function (ok, code) {
+    if (!ok) {
+      cb({ ok: false, reason: 'storage_error', code: code })
+      return
+    }
     set(KEYS.PIN_LEN, String(newPin.length), function () {
       resetFailCounter(function () {
         session.start(session.getItems(), master, salt, envelope.rounds)
@@ -272,7 +400,7 @@ export function wipeAll(cb) {
       })
     })
   }
-  set(KEYS.VAULT, '', function () {
+  removeVaultRaw(function () {
     set(KEYS.PIN_SET, '', function () {
       set(KEYS.PIN_LEN, '', function () {
         set(KEYS.PIN_FAIL, '0', done)
