@@ -70,7 +70,14 @@
 
 - 清空 `vo_vault`、`vo_recent`，`vo_pin_fail` 归零；`includePin: true` 时同时清除 `vo_pin_set`，手表回到首次设置流程。
 
-## 4. 兼容性约定
+## 4. 锁定态与错误记录
+
+- 手表端只在**已解锁**时应用载荷；锁定状态下收到的消息不会落盘（避免明文 Secret 在未解锁时写入），
+  仅在 `vo_meta.lastSyncError` 记录 `"locked"`，首页提示「上次推送时手表未解锁，请解锁后重新推送」。
+- 其他可能的 `lastSyncError` 值：`unsupported_version`、`missing_items`、`bad_mode`、`bad_json`、
+  `payload_too_large`、`too_many_items`、`storage_error`。
+
+## 5. 兼容性约定
 
 - 新增可选字段不升版本；删除字段、改变既有字段语义必须升 `version`。
 - 手表端实现见 `watch-app/src/common/scripts/protocol.js`，测试见 `watch-app/test/run.mjs`。
