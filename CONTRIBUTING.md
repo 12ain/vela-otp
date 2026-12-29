@@ -30,6 +30,32 @@
 
 改到密码学、协议、存储格式时，PR 里要附上对应的测试向量或新增测试。
 
+## 版本号与发布
+
+版本号遵循[语义化版本 2.0.0](https://semver.org/lang/zh-CN/)，格式 `MAJOR.MINOR.PATCH`。手表端与 Android 端共用同一个版本号，根目录的 `VERSION` 文件是唯一来源，不要手改各处版本字段。
+
+| 位 | 什么时候升 |
+|---|---|
+| `MAJOR` | 不兼容的变更（协议或存储格式不兼容且不提供迁移，用户必须手动处理） |
+| `MINOR` | 向后兼容的新功能；`0.y.z` 阶段的不兼容改动也走这里，并写进变更日志 |
+| `PATCH` | 向后兼容的缺陷修复，不带新功能 |
+
+`versionCode` 不单独维护，由脚本按 `MAJOR * 10000 + MINOR * 100 + PATCH` 算出（0.9.0 → 900），写进 `watch-app/src/manifest.json` 与 `android-companion/app/build.gradle.kts`。
+
+发版步骤：
+
+1. 确认工作区干净，`./scripts/check.sh` 通过；
+2. 用脚本升级版本号（同步 `VERSION`、manifest、package.json、手表设置页与手机端「关于」的版本常量、`docs/usage.md` 的适用版本）：
+   ```bash
+   scripts/version.sh bump patch   # 或 minor / major；也可以 set 指定版本
+   scripts/version.sh check        # 校验各处一致
+   ```
+3. 在 `CHANGELOG.md` 顶部补本次条目，按 Added / Changed / Deprecated / Removed / Fixed / Security 分类，写法参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)：写清楚用户能看到的变化，不写空话；
+4. 提交（如 `chore(release): v0.9.1`），打附注标签 `git tag -a v0.9.1 -m "v0.9.1"`，推送 `main` 和标签；
+5. 在 GitHub Releases 用变更日志的条目创建 Release，附 `.rpk`、APK 与 SHA-256。正式版标签不带后缀；预发布用 `vX.Y.Z-rc.N` 并在 Release 上勾 Pre-release。
+
+`scripts/check.sh` 会跑 `scripts/version.sh check`，版本字段不一致直接失败。
+
 ## 代码风格
 
 - 2 空格缩进（Kotlin 4 空格），UTF-8，LF，文件末尾留换行（见 `.editorconfig`）。

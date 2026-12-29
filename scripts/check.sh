@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+echo "==> version consistency"
+scripts/version.sh check
+
 echo "==> watch-app vector tests"
 (cd watch-app && node test/run.mjs)
 

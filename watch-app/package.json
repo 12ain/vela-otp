@@ -1,6 +1,6 @@
 {
   "name": "vela-otp-watch",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "description": "vela-otp Vela quick app for Redmi Watch 6 (offline TOTP with PIN lock)",
   "engines": {

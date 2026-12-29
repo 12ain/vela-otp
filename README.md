@@ -1,8 +1,7 @@
 # vela-otp · 腕上验证器
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![watch app](https://img.shields.io/badge/watch-0.4.1-0B7A68.svg)](watch-app/src/manifest.json)
-[![android](https://img.shields.io/badge/android-0.8.2-0B7A68.svg)](android-companion/app/build.gradle.kts)
+[![release](https://img.shields.io/github/v/release/12ain/vela-otp?label=release&color=0B7A68)](https://github.com/12ain/vela-otp/releases)
 [![tests](https://img.shields.io/badge/tests-watch%2034%20%C2%B7%20android%2061%20%C2%B7%20tools%2016-brightgreen.svg)](#开发与测试)
 
 把手表变成一台离线的 TOTP 验证器：抬腕就能看验证码，不用掏手机。
@@ -47,7 +46,7 @@
 
 ## 功能
 
-### 手表端（0.4.1）
+### 手表端
 
 - 打开即锁屏：PIN 6–12 位，满位数自动提交并先显示「正在验证…」；退到后台或切页即上锁。
 - 连续 5 次 PIN 错误清空手表上的全部数据。
@@ -56,7 +55,7 @@
 - 字体三档：标准 / 大 / 超大。
 - 不申请 `fetch` 等联网能力。
 
-### 手机端（0.8.2）
+### 手机端
 
 - 三个 Tab：验证码 / 手表 / 设置。
 - 列表点按复制验证码（剪贴板标为敏感内容），长按打开只读详情；搜索支持名称、账号、分类分词匹配；状态筛选为单行分段控件，分类筛选为单行横滑胶囊。
@@ -104,6 +103,13 @@ Android 伴生端（解析、去重、本机算码、应用锁、条目编辑、
 同步协议是 v1，手机到手表有 `velaotp.sync`、`velaotp.clear`、`velaotp.query`、`velaotp.delete`，手表回传 `velaotp.state`（超过约 900 字节时按 480 字节分片）。细节见 [docs/protocol.md](docs/protocol.md)，模块划分见 [docs/architecture.md](docs/architecture.md)。
 
 ## 安装与构建
+
+```bash
+git clone https://github.com/12ain/vela-otp.git
+cd vela-otp
+```
+
+手表端与手机端共用同一个版本号（见根目录 `VERSION` 与 [CHANGELOG.md](CHANGELOG.md)），发版遵循语义化版本，规则见 [CONTRIBUTING.md](CONTRIBUTING.md#版本号与发布)。
 
 ### 环境要求
 
@@ -199,7 +205,8 @@ cd android-companion && ./gradlew testDebugUnitTest  # 只跑安卓端
 | [docs/architecture.md](docs/architecture.md) | 架构：模块划分、数据流、关键设计决策 |
 | [docs/protocol.md](docs/protocol.md) | 同步协议 v1 的字段与对账规则 |
 | [docs/development.md](docs/development.md) | 开发指南：构建、签名、模拟器、发布清单 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程与代码约定 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（Keep a Changelog 格式） |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、代码约定、版本号与发布 |
 | [SECURITY.md](SECURITY.md) | 漏洞报告方式与支持范围 |
 
 ## 路线图与已知限制

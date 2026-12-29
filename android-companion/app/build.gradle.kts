@@ -38,8 +38,8 @@ android {
         applicationId = "dev.velaotp.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.8.2"
+        versionCode = 900
+        versionName = "0.9.0"
     }
 
     buildTypes {

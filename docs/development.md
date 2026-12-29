@@ -100,7 +100,7 @@ AIoT-IDE 自带 `~/.vela/sdk`（模拟器 + 系统镜像）和 `~/.vela/vvd/Vela
 adb connect 127.0.0.1:5555
 
 # 部署与启动（Vela 5：appDir=/data/app，pm install，am start）
-adb -s emulator-5554 push dist/dev.velaotp.app.debug.0.4.1.rpk /data/app/dev.velaotp.app.rpk
+adb -s emulator-5554 push dist/dev.velaotp.app.debug.<版本>.rpk /data/app/dev.velaotp.app.rpk
 adb -s emulator-5554 shell pm install /data/app/dev.velaotp.app.rpk   # onInstallResult ... success 0
 adb -s emulator-5554 shell am start dev.velaotp.app
 ```
@@ -152,10 +152,11 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 
 ## 发布流程
 
-1. 同步更新版本号：`watch-app/src/manifest.json`（`versionName`/`versionCode`）、`android-companion/app/build.gradle.kts`（`versionName`/`versionCode`）、`android-companion/.../ui/CompanionScreen.kt` 的 `APP_VERSION`、`watch-app/src/pages/settings/index.ux` 的 `VERSION`；
-2. 跑完三套测试和 `./scripts/check.sh`；
-3. 打 tag `vX.Y.Z`，附 `.rpk`、APK 与 SHA-256；
-4. Release Notes 里写明协议或存储格式的变化；界面有改动时更新 `docs/images/` 里的截图。
+1. 跑 `./scripts/check.sh`（含 `scripts/version.sh check` 版本一致性校验和三端测试）；
+2. 按 [CONTRIBUTING.md](../CONTRIBUTING.md) 的「版本号与发布」升级版本：`scripts/version.sh bump patch|minor|major`。脚本以根目录 `VERSION` 为唯一来源，同步更新 `watch-app/src/manifest.json`（`versionName`/`versionCode`）、`watch-app/package.json`、手表设置页的 `VERSION`、`android-companion/app/build.gradle.kts`（`versionName`/`versionCode`）、`CompanionScreen.kt` 的 `APP_VERSION` 和 `docs/usage.md` 的适用版本；`versionCode = MAJOR*10000 + MINOR*100 + PATCH` 由脚本计算，不要手改；
+3. 在 `CHANGELOG.md` 顶部补本次条目（Added / Changed / Fixed / Security，格式参照 Keep a Changelog），提交并打附注标签 `git tag -a vX.Y.Z -m "vX.Y.Z"`，推送 `main` 与标签；
+4. 构建 `.rpk` 与 `assembleRelease`，在 GitHub Releases 用变更日志当说明创建 Release，附 `.rpk`、APK 与 SHA-256；
+5. Release Notes 里写明协议或存储格式的变化；界面有改动时更新 `docs/images/` 里的截图。
 
 ## 踩坑记录
 

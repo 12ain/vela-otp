@@ -106,7 +106,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.8.2"
+private const val APP_VERSION = "v0.9.0"
 
 enum class CompanionTab(val label: String) {
     PHONE("验证码"),
