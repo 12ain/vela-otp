@@ -1,50 +1,52 @@
 # 贡献指南
 
-感谢参与 vela-otp。提交前请阅读本文件与 [docs/security.md](docs/security.md)。
+感谢关注 vela-otp。动手之前请先看 [docs/security.md](docs/security.md) 和 [docs/development.md](docs/development.md)。
 
 ## 行为准则
 
-- 对事不对人；技术分歧用可复现的证据（日志、测试向量、机型/固件版本）说话。
-- **任何 Issue、PR、截图、日志里都不得出现真实的 TOTP Secret、验证码、Bitwarden 导出文件或主密码。**
-  测试一律使用 RFC 6238 附录 B 的公开测试密钥。
+- 对事不对人。技术分歧拿可复现的证据说话：日志、测试向量、机型和固件版本。
+- 任何 Issue、PR、截图、日志里都不要出现真实的 TOTP Secret、验证码、Bitwarden 导出文件或主密码。测试统一用 RFC 6238 附录 B 的公开测试密钥。
 
 ## 开发流程
 
-1. 从 `main` 切分支，命名 `<type>/<简短描述>`，例如 `feat/watch-pin-lock`、`fix/totp-sha512-truncate`。
-2. 小步提交，提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/)：
-   `feat(watch): …`、`fix(companion): …`、`docs: …`、`test(tools): …`。
-   - 只描述改动本身；**不得**追加 `Co-Authored-By:`、`Signed-off-by:`、`Generated with …` 等任何 trailer。
-3. 提交 PR，标题按「合并后落在 `main` 上的那一条提交」来写（见下）。
-4. CI/本地检查全绿后合并。
+1. 从 `main` 切分支，命名 `<type>/<简短描述>`，比如 `feat/watch-pin-lock`、`fix/totp-sha512-truncate`。
+2. 小步提交，提交信息用 [Conventional Commits](https://www.conventionalcommits.org/zh-hans/)：`feat(watch): …`、`fix(companion): …`、`docs: …`、`test(tools): …`。只写改动本身，不要加 `Co-Authored-By:`、`Signed-off-by:`、`Generated with …` 之类的 trailer。
+3. 提交 PR，标题按「合并后落在 `main` 上的那一条提交」来写。
+4. 检查全绿后合并。
 
 ## 合并方式：只用 Squash and Merge
 
-- **一律使用 Squash and Merge**，禁止 Create a merge commit，禁止 rebase merge。
-- 因此分支内的过程提交会被压成一条：**PR 标题 = squash 后的提交标题**（`<type>(<scope>): <摘要>`），
-  PR 描述正文 = squash 后的提交正文，需能独立说清整体改动与验证方式。
+- 一律使用 Squash and Merge，不用 merge commit，也不用 rebase merge。
+- 分支里的过程提交会被压成一条，所以 PR 标题就是 squash 后的提交标题（`<type>(<scope>): <摘要>`），PR 正文就是提交正文，要能独立说清改了什么、怎么验证的。
 - 合并后删除源分支。
 
 ## 提交前必须执行的检查
 
-| 范围 | 命令 |
-|---|---|
-| 手表端算法/协议 | `cd watch-app && node test/run.mjs` |
-| 转换工具 | `python3 -m unittest discover -s tests -v` |
-| Android 伴生端 | `cd android-companion && ./gradlew testDebugUnitTest assembleDebug` |
+```bash
+./scripts/check.sh
+```
 
-改到密码学、协议、存储格式时，必须在 PR 里附上对应测试向量或新增测试。
+它依次跑：手表端 `node test/run.mjs`（34 项）、转换工具 `python3 -m unittest discover -s tests`（16 项）、安卓端 `./gradlew testDebugUnitTest assembleDebug`（61 项）。
+
+改到密码学、协议、存储格式时，PR 里要附上对应的测试向量或新增测试。
 
 ## 代码风格
 
-- 2 空格缩进（Kotlin 4 空格），UTF-8，LF，文件末尾保留换行（见 `.editorconfig`）。
-- 手表端 JS：ES2017 子集，避免依赖 `Uint8Array`/`TextEncoder`/`BigInt` 等 Vela 引擎不保证存在的 API，
-  字节一律用普通数组表示（见 `watch-app/src/common/scripts/` 现有写法）。
-- Android：Kotlin + Jetpack Compose，状态提升到 ViewModel/状态类，业务逻辑放纯函数便于单测。
+- 2 空格缩进（Kotlin 4 空格），UTF-8，LF，文件末尾留换行（见 `.editorconfig`）。
+- 手表端 JS：ES2017 子集。不要用 `Uint8Array`、`TextEncoder`、`BigInt` 这类 Vela 引擎不保证存在的 API，字节用普通数组表示，写法参考 `watch-app/src/common/scripts/` 现有模块。
+- Android：Kotlin + Jetpack Compose。状态提到上层，业务逻辑尽量写成纯函数以便 JVM 单测。
+
+## 文档与截图
+
+- 改了界面文案、手势、开关位置或操作流程，同步更新 `docs/usage.md`；改了加密、权限、存储或协议，同步更新 `docs/security.md`、`docs/protocol.md`。
+- **文档截图一律来自模拟器并使用合成数据**，不要把真机上的真实条目导进去截图，也不要用真实邮箱、真实服务账号。
+- 合成数据示例：名称用 GitHub、AWS、Cloudflare 这类常见服务名，账号写 `demo-dev`、`ops-team`、`team-chat`，Secret 用公开测试密钥或随手编的合法 Base32（16–128 位，`A–Z2–7`）。
+- 截图放在 `docs/images/`，手机端命名 `phone-*.png`，手表端 `watch-*.png`。手机截图长边缩到 1600px 左右再提交。
 
 ## 安全相关改动
 
 涉及加密参数、KDF 轮数、存储格式、PIN 策略的改动属于破坏性变更，需要：
 
-1. 在 PR 描述里写明迁移方案（旧数据如何读取或提示清除）；
+1. 在 PR 描述里写清迁移方案（旧数据怎么读，或者为什么必须清掉）；
 2. 同步更新 `docs/security.md` 与 `docs/protocol.md`；
-3. 提升 `vault` 版本号，不静默改变既有字段语义。
+3. 提升 `vault` 版本号，不要悄悄改变已有字段的含义。

@@ -1,7 +1,6 @@
 # 同步协议（v1）
 
-手机伴生端 → 手表快应用，经 Vela `system.interconnect` 传输，载荷为 **UTF-8 JSON 字符串**。
-手表端不回复（v1）；所有校验在手表端完成，非法条目被跳过而非整包丢弃（`version` 不兼容除外）。
+手机伴生端与手表快应用之间经 Vela `system.interconnect` 传 UTF-8 JSON 字符串。写入类消息（`velaotp.sync`、`velaotp.clear`）没有回复，校验都在手表端完成，非法条目跳过而不是整包丢弃（`version` 不兼容除外）。0.3.0 手表 / 0.4.0 手机起增加了双向消息 `query`、`delete`、`state`，见第 5 节。
 
 ## 1. 消息类型
 
@@ -85,7 +84,8 @@
 |---|---|---|---|
 | `velaotp.query` | 手机 → 手表 | `requestId` | 只读：手表回 `velaotp.state`。不修改 `lastSyncError`；锁定时也回复（`locked:true`，不含条目） |
 | `velaotp.delete` | 手机 → 手表 | `requestId`, `ids[]` | 解锁后按 id 删除并落盘，随后回 `velaotp.state`；失败时记录 `storage_error` 并仍回 state |
-| `velaotp.state` | 手表 → 手机 | `requestId`, `locked`, `items[]`, `meta{lastSyncAt,lastSyncError}` | 手机保存为手表视图快照（`snapshot_at` / `snapshot_items`），执行对账并刷新「手表」页。整条 JSON ≤ 900 字节时单帧发送 |\n| `velaotp.state.chunk` | 手表 → 手机 | `requestId`, `index`, `total`, `data`（原始 JSON 的子串，≤480 UTF-8 字节） | 大状态分片回传（interconnect 单条消息约 1 KB 限制）；手机端 `WatchProtocol.StateAssembler` 按 requestId 重组后再按 `velaotp.state` 解析 |
+| `velaotp.state` | 手表 → 手机 | `requestId`, `locked`, `items[]`, `meta{lastSyncAt,lastSyncError}` | 手机保存为手表视图快照（`snapshot_at` / `snapshot_items`），执行对账并刷新「手表」页。整条 JSON ≤ 900 字节时单帧发送 |
+| `velaotp.state.chunk` | 手表 → 手机 | `requestId`, `index`, `total`, `data`（原始 JSON 的子串，≤480 UTF-8 字节） | 大状态分片回传（interconnect 单条消息约 1 KB 限制）；手机端 `WatchProtocol.StateAssembler` 按 requestId 重组后再按 `velaotp.state` 解析 |
 
 兼容性：旧版手表（≤0.2.0）把 `query` / `delete` 当未知类型忽略——手机 8 秒超时并提示升级；旧版手机忽略 `velaotp.state` 与分片。0.4.0 起手表的 `sync.attach` 在锁屏/列表/详情/设置四个页面都会注册，锁屏时查询也能回 `locked:true`（不再超时）；分片按 480 字节切分、逐帧串行发送（success/fail 回调 + 90ms 超时兜底推进）。
 `velaotp.state` 一次携带全部条目（明文，与 BLE 载荷同信任域），条目多时消息较大，实测 13 条约 3 KB。

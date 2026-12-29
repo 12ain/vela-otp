@@ -1,10 +1,160 @@
-# vela-otp
+# vela-otp · 腕上验证器
 
-在 **Redmi Watch 6（Xiaomi Vela / HyperOS 3）** 上离线查看 TOTP 验证码的开源方案：
-一个带 PIN 锁与静态加密的 Vela 快应用（`.rpk`），配一个 Android 伴生端（同样可独立当验证器用，带应用锁与三栏界面）。
-两端应用名均为「腕上验证器」，包名 `dev.velaotp.app` 保持一致以通过 `interconnect` 的同包名校验。
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![watch app](https://img.shields.io/badge/watch-0.4.1-0B7A68.svg)](watch-app/src/manifest.json)
+[![android](https://img.shields.io/badge/android-0.8.2-0B7A68.svg)](android-companion/app/build.gradle.kts)
+[![tests](https://img.shields.io/badge/tests-watch%2034%20%C2%B7%20android%2061%20%C2%B7%20tools%2016-brightgreen.svg)](#开发与测试)
 
-> 定位：复刻 Apple Watch 上 Bitwarden 的「抬腕看 2FA」体验。**只放 TOTP，不放密码。**
+把手表变成一台离线的 TOTP 验证器：抬腕就能看验证码，不用掏手机。
+
+项目包含两个可以各自独立使用的应用，应用名都叫「腕上验证器」，包名同为 `dev.velaotp.app`（小米 `interconnect` 要求同包名、同签名才能互通）：
+
+- **手表端**：Vela 快应用（`.rpk`），面向 Redmi Watch 6。PIN 锁定，条目在手表上加密存储，不联网。
+- **手机端**：Android 伴生端（Kotlin + Jetpack Compose）。本身就是一个完整的验证器：本机算码、搜索筛选、扫码/文件导入、应用锁（PIN 与系统指纹/图案）、加密备份；也能通过小米穿戴 SDK 把条目推给手表，并回读手表上的条目做对账。
+
+只放 TOTP，不放密码，不做自动填充。
+
+## 截图
+
+截图全部来自模拟器，条目、账号与密钥均为合成数据。
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/images/phone-home-light.png" width="250" alt="手机端列表 浅色"/><br/>手机端列表（默认浅色）</td>
+    <td align="center" width="33%"><img src="docs/images/phone-home-dark.png" width="250" alt="手机端列表 深色"/><br/>手机端列表（深色）</td>
+    <td align="center" width="33%"><img src="docs/images/phone-detail.png" width="250" alt="长按查看详情"/><br/>长按条目：只读详情</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/phone-filter.png" width="250" alt="状态与分类筛选"/><br/>状态分段筛选 + 分类胶囊</td>
+    <td align="center"><img src="docs/images/phone-themes.png" width="250" alt="主题页"/><br/>主题页（10 套，浅色在前）</td>
+    <td align="center"><img src="docs/images/phone-settings.png" width="250" alt="设置页"/><br/>设置：应用锁与生物识别</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/phone-lock.png" width="250" alt="锁屏"/><br/>锁屏：PIN / 指纹 / 图案</td>
+    <td align="center"><img src="docs/images/phone-pin-setup.png" width="250" alt="设置 PIN"/><br/>设置 PIN：6–12 位自由长度</td>
+    <td align="center"><img src="docs/images/phone-recovery.png" width="250" alt="恢复代码"/><br/>一次性恢复代码</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/watch-lock.png" width="180" alt="手表锁屏"/><br/>手表锁屏</td>
+    <td align="center" width="25%"><img src="docs/images/watch-list.png" width="180" alt="手表列表"/><br/>列表：置顶 / 最近 / 分类</td>
+    <td align="center" width="25%"><img src="docs/images/watch-detail.png" width="180" alt="手表详情"/><br/>详情：大号验证码与倒计时</td>
+    <td align="center" width="25%"><img src="docs/images/watch-settings.png" width="180" alt="手表设置"/><br/>设置：字体、修改 PIN、清空</td>
+  </tr>
+</table>
+
+## 功能
+
+### 手表端（0.4.1）
+
+- 打开即锁屏：PIN 6–12 位，满位数自动提交并先显示「正在验证…」；退到后台或切页即上锁。
+- 连续 5 次 PIN 错误清空手表上的全部数据。
+- 列表按 置顶 → 最近使用 → 分类 排列；详情页显示大号验证码、倒计时条、置顶与删除。
+- 内置 SHA-1/256/512、HMAC、TOTP、AES-256-CBC，纯 JS 实现并做了向量测试。
+- 字体三档：标准 / 大 / 超大。
+- 不申请 `fetch` 等联网能力。
+
+### 手机端（0.8.2）
+
+- 三个 Tab：验证码 / 手表 / 设置。
+- 列表点按复制验证码（剪贴板标为敏感内容），长按打开只读详情；搜索支持名称、账号、分类分词匹配；状态筛选为单行分段控件，分类筛选为单行横滑胶囊。
+- 新增条目：手动填写、扫二维码（CameraX + ZXing，本地解码）、导入 Bitwarden 未加密 JSON 或 otpauth 文本（文件 / 剪贴板）。
+- 手表页：读取手表并逐条对账（一致 / 冲突三选 / 仅手表迁移或删除），推送单条（merge）或推送全部（replace），清空手表。
+- 应用锁：6–12 位 PIN、一次性恢复代码、可选的系统指纹 / 图案解锁；离开超过 1 分钟回来需重新解锁。
+- 10 套主题，默认浅色；独立主题页两列预览网格。
+- 导出 / 导入加密备份文件（换机用）。
+
+## 隐私与安全
+
+这一节只讲使用者需要知道的结论；密码学参数、威胁模型和已知限制放在 [docs/security.md](docs/security.md)。
+
+数据不出设备。手机端 APK 只声明了一个权限 `CAMERA`（扫一扫时才申请），没有 `INTERNET`，没有统计、崩溃上报或账号体系；手表端只使用 `system.router`、`system.storage`、`system.interconnect`、`system.prompt` 四项能力，代码里没有联网逻辑。你的 Secret 只存在于两台设备本地。
+
+本地数据是这样保护的：
+
+- 手表：条目库用 PIN 派生密钥做 AES-256-CBC + HMAC-SHA256（encrypt-then-MAC）加密后写入 `@system.storage`；明文 Secret 只在解锁后的内存里出现，切后台即清空。连续 5 次 PIN 错误清空本地数据。
+- 手机：SQLite 里每条条目与手表快照都由随机 DEK 做 AES-256-GCM 加密。DEK 由谁包裹取决于你怎么锁它：设了 PIN 就由 PIN 和恢复码各自派生的 KEK 包裹（PBKDF2-HMAC-SHA256 12 万轮）；开了指纹 / 图案解锁就再交给 Android Keystore 的用户认证密钥；没设锁则由 Keystore 设备密钥包裹。
+- 备份：导出的文件是 AES-256-GCM 密文，密钥来自你设的备份密码（PBKDF2 12 万轮），文件里没有明文条目、PIN 或密钥材料。
+
+明文会出现在这些地方：解锁后的屏幕内容；手机与手表之间的同步载荷（v1 是明文 JSON，走小米穿戴服务 / BLE，信任域等同于小米运动健康）；复制到剪贴板的验证码（Android 13+ 标记 `IS_SENSITIVE`，但输入法仍然读得到，用完可以随手覆盖）；还有你自己导出的 Bitwarden 明文 JSON，用完请删除。
+
+有几条边界最好提前知道：
+
+- 手表 PIN 挡的是捡到手表的人。拆机读取闪存后，16 轮 KDF 扛不住离线爆破，建议用 8 位以上 PIN。
+- 手机端数据在应用私有目录，已 root 的设备不设防。
+- 卸载应用会清空手机私有数据库，换机或重装前先导出加密备份。
+- 同步载荷还没做端到端加密（在路线图上），请自行确认链路可信。
+
+报告漏洞请不要走公开 Issue，流程见 [SECURITY.md](SECURITY.md)；提交前删掉真实的 Secret 和验证码。
+
+## 工作原理
+
+```
+Bitwarden 导出 / otpauth / 二维码
+        │
+        ▼
+Android 伴生端（解析、去重、本机算码、应用锁、条目编辑、对账）
+        │  system.interconnect（JSON，同包名 + 同签名）
+        ▼
+手表快应用（校验、AES 密文落盘、PIN 解锁、列表 / 详情 / 设置）
+```
+
+同步协议是 v1，手机到手表有 `velaotp.sync`、`velaotp.clear`、`velaotp.query`、`velaotp.delete`，手表回传 `velaotp.state`（超过约 900 字节时按 480 字节分片）。细节见 [docs/protocol.md](docs/protocol.md)，模块划分见 [docs/architecture.md](docs/architecture.md)。
+
+## 安装与构建
+
+### 环境要求
+
+| 用途 | 需要 |
+|---|---|
+| 手表端测试 | Node.js ≥ 18 |
+| 构建 `.rpk` | AIoT-IDE，或 `npm i -g aiot-toolkit`（项目内已声明 `aiot-toolkit 2.0.5`） |
+| 侧载到手表 | Android 手机 + [AstroBox](https://astrobox.online)（或表盘自定义工具），手表已与手机配对 |
+| 手机端构建 | JDK 17、Android SDK Platform 37、Gradle Wrapper（仓库自带） |
+| 转换工具 | Python ≥ 3.9（仅标准库） |
+
+### 手表端
+
+```bash
+cd watch-app
+node test/run.mjs          # 算法与协议测试
+npm install
+npm run build              # 产出 dist/dev.velaotp.app.debug.*.rpk
+```
+
+用 AstroBox 把 `.rpk` 侧载到手表：手表进入「设置 → 我的设备 → 连接新手机」，AstroBox 添加设备并粘贴 AuthKey，然后在设备页的「快应用」里选择 `dist/*.rpk`。装好后出现在手表应用列表第二屏。详细步骤与真机验证清单见 [docs/development.md](docs/development.md)。
+
+### 手机端
+
+```bash
+cd android-companion
+./gradlew assembleRelease     # 发布包；调试用 assembleDebug
+```
+
+- 安装 `app/build/outputs/apk/release/app-release.apk` 即可使用（minSdk 28，Android 9+）。
+- 直连手表需要小米穿戴 SDK：`xms-wearable-lib_1.4_release.aar` 不随仓库分发，自行放到 `android-companion/app/libs/` 后重新构建即可启用直连通道；不提供时手机端照常工作，只是没有「小米穿戴（直连）」传输选项，推送只能走剪贴板导出。
+- 要让直连推送通过，APK 与 `.rpk` 必须同包名、同签名。仓库用 `bash scripts/gen-signing.sh` 生成一套两端共用的签名材料（已 gitignore，请自行备份）；换签名后两端都要卸载重装。
+
+### 转换工具
+
+```bash
+python3 tools/bw2otpauth.py bitwarden-export.json --format otpauth -o otpauth.txt
+python3 tools/bw2otpauth.py bitwarden-export.json --format sync -o sync.json
+```
+
+导出的 `otpauth.txt` / `sync.json` 含明文 Secret，用完请删除。
+
+## 使用说明
+
+三步上手：
+
+1. 手机端打开「导入」或「＋ 新增」，把条目加进来（也可以先只用手表，在手表端设置 PIN 后等手机端推送）。
+2. 手机端切换到「手表」页，选择传输通道，点「推送全部」。手表端解锁后条目就会出现。
+3. 日常：手机列表点一下复制验证码，长按看详情；手表抬腕看列表，点条目看大号验证码。
+
+完整说明见 [docs/usage.md](docs/usage.md)，覆盖导入方式、推送与对账、应用锁与恢复代码、指纹 / 图案解锁、备份与换机、常见问题。
 
 ## 仓库结构
 
@@ -12,100 +162,58 @@
 vela-otp/
 ├── watch-app/            Vela 快应用（手表端，产出 .rpk）
 │   ├── src/
-│   │   ├── manifest.json 包名 dev.velaotp.app，designWidth 432（Redmi Watch 6 方屏）
-│   │   ├── app.ux
+│   │   ├── manifest.json 包名 dev.velaotp.app，designWidth device-width
 │   │   ├── pages/        lock / index / detail / settings
-│   │   └── common/scripts/  SHA-1/256/512、HMAC、TOTP、AES-256-CBC、vault、协议解析
-│   └── test/             Node 端向量测试（RFC 6238 / NIST / Node crypto 交叉验证）
+│   │   └── common/scripts/  SHA、HMAC、TOTP、AES、vault、协议、会话
+│   ├── test/             Node 端向量与协议测试
+│   └── sign/             两端同源签名 PEM（生成产物，不提交）
 ├── android-companion/    Android 伴生端（Kotlin + Jetpack Compose）
-├── tools/                bw2otpauth.py：Bitwarden 导出 JSON → otpauth 列表
-└── docs/                 架构、协议、威胁模型、开发指南
+│   ├── app/src/main/java/dev/velaotp/app/   data / model / otp / sync / ui
+│   └── app/src/test/     JUnit 单测（TOTP、PIN、存储加密、协议、对账等）
+├── tools/                bw2otpauth.py：Bitwarden 导出 JSON → otpauth / sync
+├── tests/                tools 的 Python 单测
+├── scripts/              check.sh（一键检查）、gen-signing.sh（同源签名）
+├── docs/                 架构、协议、安全与隐私、开发指南、使用说明、截图
+├── CONTRIBUTING.md
+├── SECURITY.md
+└── LICENSE
 ```
 
-## 本地存储与备份（手机端 0.8.0）
-
-- **数据库**：SQLite（`velaotp.db`，`VaultDb` 带 schema 版本，覆盖安装/升级保留数据并支持 onUpgrade 迁移）；`entries` 表存条目密文，`kv` 表存安全信封、加密快照与主题。
-- **加密**：随机 256-bit 数据密钥（DEK）以 AES-256-GCM 加密每条条目与手表快照。设置 PIN 时 DEK 仅由 PIN 派生 KEK（PBKDF2-HMAC-SHA256 12 万轮）和恢复代码 KEK 包裹；未设 PIN 时由 Android Keystore 设备密钥包裹。修改 PIN / 恢复代码重置只重包裹 DEK，已有密文不变。开启「指纹 / 图案解锁」后 DEK 额外由 Android Keystore 用户认证密钥包裹（需系统指纹/面容或锁屏图案、密码验证），PIN 仍始终可用。
-- **导出 / 导入**：设置 → 数据 → 「导出加密备份 / 导入加密备份」。文件为 JSON 信封（PBKDF2 + AES-256-GCM），密码由用户设置（≥6 位），内含条目（含同步/仅本机等状态）、手表快照与主题；新手机导入后得到一致状态。文件本身不含任何明文条目。
-- **卸载说明**：Android 卸载会清除应用私有数据（含数据库），系统层面无法阻止；覆盖安装/升级会保留。换机或卸载前请导出一份备份文件，重装后「导入加密备份」即可恢复（PIN 需重新设置）。
-
-## 技术栈
-
-| 端 | 技术 |
-|---|---|
-| 手机端 | Kotlin 2.3.20 + Jetpack Compose（Material3，BOM 2026.12）+ AGP 9.1.1 / Gradle 9.5；CameraX 1.7.0 取景 + ZXing core 3.5.4 本地解码；androidx.biometric 1.1.0（系统指纹 / 锁屏图案密码验证）+ Android Keystore；`javax.crypto`（HMAC/TOTP、PBKDF2）；SQLite（应用私有目录）；org.json |
-| 手表端 | Vela 快应用（`.ux` + ES6 JS，aiot-toolkit 2.0.5 打包），纯 JS SHA/HMAC/TOTP/AES-256-CBC；`@system.storage`、`@system.interconnect`、`@system.router` |
-| 工具 | Python 3 标准库（Bitwarden 导出转换）；Node ≥ 18 向量测试 |
-
-## 设计要点
-
-| 维度 | 方案 |
-|---|---|
-| 同步通道 | Vela `system.interconnect`，消息为 JSON（见 [docs/protocol.md](docs/protocol.md)） |
-| 静态加密 | PIN 经加盐迭代 SHA-256 派生主密钥；AES-256-CBC + HMAC-SHA256（encrypt-then-MAC）；纯 JS 实现，已做向量测试 |
-| 算法覆盖 | TOTP：SHA-1 / SHA-256 / SHA-512，6/8 位，任意周期（默认 30s） |
-| 锁定策略 | 打开即要求 PIN；退到后台立即上锁；连续输错 5 次清空本地数据 |
-| 检索 | 置顶收藏 → 最近使用 → 全部列表（按分类分组） |
-| 手机端本机算码 | 伴生端用 `javax.crypto` 实现同一套 RFC 6238 TOTP：卡片列表实时出码、倒计时条；点卡片进入条目面板，实时预览、复制（Android 13+ 标记为敏感剪贴板内容） |
-| 同步 | 三个 Tab：验证码 / 手表 / 设置（底部浮动胶囊 Dock，圆形图标按钮 + 选中高亮）。手机端视图只展示手机自己的条目；手表视图是独立数据视图，通过 `velaotp.query` 直读手表库（`velaotp.state` 回传），显示与手机端的一致 / 冲突 / 仅手表条目，支持冲突三选（保留手机 / 采用手表 / 从手表移除）、仅手表条目迁移到手机、以及从手表删除。「手表」页可选通道、看已同步 / 待推送 / 仅本机统计、推送全部（replace）；条目面板可编辑、删除、开关「同步到手表」、单条推送（merge）。推送成功后才记为已同步，改任一字段自动回到「待推送」 |
-| 状态模型 | 每条手机端条目四态：**未处理**（默认，导入后未操作，冷蓝）、**已同步**（薄荷）、**待推送**（编辑或漂移后，琥珀）、**仅本机**（用户在详情页明确选择不同步，灰）。只有明确选「仅本机」才不随同步；详情页只读，编辑必须点「编辑」按钮；列表**点按=复制当前验证码**（Toast 提示剩余秒数，剪贴板标 IS_SENSITIVE），**长按=打开详情**（列表上方提示「点按复制验证码 · 长按查看详情」） |
-| 新增与扫码 | 手机端「＋ 新增」手动填单条（名称/账号/分类/Secret/算法/位数/周期，空名称记为未命名）；「导入 → 扫一扫二维码」用 CameraX + ZXing 本地识别 `otpauth://` 并生成条目（与导入同语义：未处理，可在详情单条推送）。需 `CAMERA` 权限，无网络调用 |
-| 搜索与筛选 | 手机端顶部搜索框按名称/账号/分类分词匹配；状态筛选为单行分段控件（全部/未处理/已同步/待推送/仅本机，计数在标签下方，不再折成两排）；分类多于一个时显示单行可横向滑动的胶囊分类条 |
-| 应用锁与恢复代码 | 设置页开启启动 PIN 时展示一次性 12 位恢复代码（`XXXX-XXXX-XXXX`，仅存 PBKDF2 哈希）；锁屏「忘记 PIN？」凭恢复代码重置 PIN 并生成新恢复代码。支持在设置里真正关闭应用锁（先验证当前 PIN） |\n| 主题 | 10 套主题，独立「主题」页两列预览网格（浅色在前：浅色/纸白/雾蓝/樱粉；深色：暗夜/深海/森林/暮紫/暖琥珀/玫红），点按即时预览并存入数据库，状态栏图标随深浅色适配；设置页只保留一行当前主题入口；**默认主题为浅色（day）** |\n| 应用锁 | 设置页可开启启动 PIN（6–12 位数字可自由选择，界面显示 12 个圆点槽位、实时位数与「确定·N位」；PBKDF2-HMAC-SHA256 120k 轮派生 KEK 包裹 DEK；离开超过 1 分钟返回需重新解锁） |
-| 生物识别解锁 | 应用锁开启后可再开「指纹 / 图案解锁」：系统 BiometricPrompt 验证指纹/面容或锁屏图案、密码，通过即解密 DEK 解锁（Keystore 用户认证密钥包裹，`b1:`）；锁屏自动弹系统验证并提供按钮重试，PIN 键盘始终保留；录入新指纹会使密钥失效并自动回退 PIN |
-| 手表存储 | 条目库分块写入 `@system.storage`（每块 1500 字符 + 块计数），旧单键库可读并自动迁移；写入失败会显示平台错误码 |
-| 性能 | 手表 0.3.2：列表仅在验证码翻转或到期变色时重建（每秒只更新标题栏「Ns 后刷新」，不再整表重绘），`<list-item type>` 复用、倒计时固定宽度避免二次排版；TOTP 按时间步缓存、AES 查表；手机：秒级 tick 只驱动代码/倒计时叶子节点，推荐 release APK（滑卡顿帧 10.98% → 0.46%）|\n| 交互 | 手表 PIN 输入满位数自动提交（确认步骤同样自动），提交后先显示「正在验证…」避免误以为要按确定；四页统一加顶部/侧边安全内边距适配圆形表框 |
-| 字体大小 | 应用内「标准（1.18，默认）/ 大（1.36）/ 超大（1.5）」三档（Vela 未暴露系统字号 API，见 docs/development.md） |
-| 依赖 | 无运行时第三方依赖；手表端不联网（`fetch` 未申请） |
-
-## 为什么不用 `@system.cipher` 做静态加密
-
-Vela 的 `@system.cipher` 虽然提供 `aes` 方法，但固件文档没有约定 AES 模式、padding、密钥/IV 编码
-（见 [docs/security.md](docs/security.md#为什么自带-aes-实现)）。加密落盘的数据一旦换固件解不开就是灾难，
-因此 vela-otp 采用可测试、可复现的纯 JS AES-256-CBC + HMAC-SHA256，并在 Node 端用 NIST 向量交叉验证。
-
-## 快速开始
+## 开发与测试
 
 ```bash
-# 1) 手表端算法测试（Node ≥ 18，无第三方依赖）
-cd watch-app && node test/run.mjs
-
-# 2) 构建 .rpk（需要 AIoT-IDE 或 aiot-toolkit）
-cd watch-app && npm install && npm run build
-
-# 3) 用 AstroBox 侧载 watch-app/dist/*.rpk 到手表（见 docs/development.md）
-
-# 4) Bitwarden 导出转换
-python3 tools/bw2otpauth.py --help
-
-# 5) Android 伴生端
-cd android-companion && ./gradlew assembleDebug
+./scripts/check.sh                                   # 手表 34 项 + 工具 16 项 + 安卓 61 项 + debug 构建
+cd watch-app && node test/run.mjs                    # 只跑手表端
+python3 -m unittest discover -s tests -v             # 只跑转换工具
+cd android-companion && ./gradlew testDebugUnitTest  # 只跑安卓端
 ```
 
-## 当前状态（手表端 0.4.1 / 手机端 0.8.2）
-
-本机已验证：
-
-| 检查 | 结果 |
-|---|---|
-| 手表端算法/协议/存储 `cd watch-app && node test/run.mjs` | 33 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证 + 4 项模拟 storage 分块测试 + query/delete/state 协议 3 项 + TOTP 时间步缓存 1 项） |
-| 转换工具 `python3 -m unittest discover -s tests` | 16 项通过 |
-| 手表端构建 `npm run build`（aiot-toolkit 2.0.5） | 通过，产出 `dist/dev.velaotp.app.debug.0.1.0.rpk` |
-| 安卓端 `./gradlew testDebugUnitTest assembleDebug assembleRelease` | 61 项单测通过（含 TOTP 向量、PIN 哈希、同步状态、对账、双向协议、搜索筛选、二维码编解码各 3 项），产出 Debug 与 Release APK |
-| 一键检查 | `./scripts/check.sh`（`SKIP_ANDROID=1` 可跳过安卓） |
-
-待在 Redmi Watch 6 真机验证（清单见 [docs/development.md](docs/development.md)）：432×514 布局与冷启动耗时、
-interconnect 包名/签名与消息大小上限、60s 过期锁与 5 次自毁、小米穿戴 SDK 直连（需自行提供 AAR 并登记包名签名）。
+改动前请读 [CONTRIBUTING.md](CONTRIBUTING.md)。提交记录使用 Conventional Commits；涉及加密参数、存储格式、协议的改动必须在 PR 里说明迁移方案并同步更新文档。
 
 ## 文档
 
-- [docs/architecture.md](docs/architecture.md) — 组件划分与数据流
-- [docs/protocol.md](docs/protocol.md) — interconnect 消息格式（v1）
-- [docs/security.md](docs/security.md) — 威胁模型、密码学参数、已知限制
-- [docs/development.md](docs/development.md) — 环境、构建、真机验证清单、发布流程
-- [CONTRIBUTING.md](CONTRIBUTING.md) — 分支与 squash 合并规范
-- [SECURITY.md](SECURITY.md) — 漏洞报告方式
+| 文档 | 内容 |
+|---|---|
+| [docs/usage.md](docs/usage.md) | 使用说明：安装、导入、同步、应用锁、备份、FAQ |
+| [docs/security.md](docs/security.md) | 隐私与安全：数据边界、密钥层级、威胁模型、已知限制 |
+| [docs/architecture.md](docs/architecture.md) | 架构：模块划分、数据流、关键设计决策 |
+| [docs/protocol.md](docs/protocol.md) | 同步协议 v1 的字段与对账规则 |
+| [docs/development.md](docs/development.md) | 开发指南：构建、签名、模拟器、发布清单 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程与代码约定 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告方式与支持范围 |
 
-## 许可证
+## 路线图与已知限制
 
-[MIT](LICENSE)。与 Bitwarden, Inc.、小米集团均无关联；Bitwarden 是其各自权利人的商标。
+- 同步载荷端到端加密：目前手机与手表之间的 JSON 是明文，靠穿戴服务链路保护。
+- 手表端 KDF 轮数受限于 Vela JS 引擎速度（当前 16 轮），等真机性能标定后再调高。
+- 只适配 Redmi Watch 6（432×514 方屏），其他 Vela 手表没有验证过。
+- 手机端只支持 Android 9 及以上。
+- 没有 iOS 端，也不打算做。
+
+## 贡献与许可
+
+欢迎 Issue 和 PR。提交前请确认不包含任何真实的 TOTP Secret、验证码、Bitwarden 导出文件或主密码；截图请用模拟器和演示数据重新拍摄。
+
+代码以 [MIT 许可证](LICENSE) 发布。与 Bitwarden, Inc.、小米集团均无关联；文中出现的商标归各自权利人所有。
+
+致谢：[aiot-toolkit](https://www.npmjs.com/package/aiot-toolkit)（Vela 快应用打包）、AndroidX CameraX、ZXing、androidx.biometric。
