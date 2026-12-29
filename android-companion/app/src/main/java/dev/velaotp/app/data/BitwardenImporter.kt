@@ -102,11 +102,18 @@ object BitwardenImporter {
         return ImportResult(entries.values.toList(), skipped)
     }
 
-    /** Merge by id; imported entries replace existing ones with the same id. */
+    /**
+     * Merge by id; imported entries replace existing ones with the same id, but keep the local
+     * [TotpEntry.watch] choice and [TotpEntry.synced] fingerprint (re-importing the same export
+     * must not mark already-pushed entries as pending again).
+     */
     fun merge(existing: List<TotpEntry>, imported: List<TotpEntry>): List<TotpEntry> {
         val byId = LinkedHashMap<String, TotpEntry>()
         existing.forEach { byId[it.id] = it }
-        imported.forEach { byId[it.id] = it }
+        imported.forEach { entry ->
+            val old = byId[entry.id]
+            byId[entry.id] = if (old == null) entry else entry.copy(watch = old.watch, synced = old.synced)
+        }
         return byId.values.toList()
     }
 }

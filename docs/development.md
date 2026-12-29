@@ -108,6 +108,9 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 每个页面被编成独立包，**模块级单例不跨页共享**；会话状态挂在 `globalThis`（见 `session.js`）。
 - Vela 5 模拟器镜像**没有 `system.interconnect`** 能力：`sync.js` 用 try/catch 内的动态 `require` 可选加载，缺能力时应用照常离线可用。
 - 模拟器（无硬件加速）上纯 JS KDF：4096 轮 >2 分钟、64 轮 12.2s、16 轮约 3–5s；真机预计快 5–10 倍，`KDF_ROUNDS` 可按真机实测调整。
+- 0.2.0 字体三档（1.18/1.36/1.5）已用模拟器在锁屏、列表、设置页验证无裁切。
+- 0.2.0 修复：`sealWithMaster` 缺 IV 导致解锁后写库必失败（见 security.md）；条目库改为分块写入（每块 1500 字符，`vo_vault_n` 为块数），`watch-app/test/run.mjs` 用 mock storage 覆盖。
+- 0.3.0 伴生端：Tab 栏（验证码/手表/设置）、条目面板编辑、`watch`/`synced` 同步状态、单条 merge 推送、应用锁（PBKDF2 120k）。真机验证锁屏/解锁/三页签，`adb` 脚本测试后记得删除 `shared_prefs/velaotp_lock.xml`。
 - 手表字体缺 `⌫` 字形（显示为方框），键盘用中文「删除」。
 
 ## 两端同源签名（直连推送 / interconnect 必需）
@@ -136,5 +139,5 @@ apksigner verify --print-certs android-companion/app/build/outputs/apk/debug/app
 ## 字体大小
 
 Vela 快应用 **没有提供系统字号接口**（`device.jidl` 的 `getInfo` 无 `fontScale` 字段，Vela manifest 也无 `textSizeAdjust`，
-Vela 5 镜像里搜不到 fontScale 相关属性）。因此字体在应用内调节：设置页「字体大小」提供 标准(1.0) / 大(1.18，默认) / 超大(1.36)，
+Vela 5 镜像里搜不到 fontScale 相关属性）。因此字体在应用内调节：设置页「字体大小」提供 标准(1.18，默认，即 0.1.0 的「大」) / 大(1.36) / 超大(1.5)，
 存储于 `vo_font_size`，各页面在 `onShow` 读取后通过内联 `font-size` 应用（`common/scripts/font.js`）。

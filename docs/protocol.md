@@ -77,7 +77,14 @@
 - 其他可能的 `lastSyncError` 值：`unsupported_version`、`missing_items`、`bad_mode`、`bad_json`、
   `payload_too_large`、`too_many_items`、`storage_error`。
 
-## 5. 兼容性约定
+## 5. 伴生端的推送模式
+
+- **推送全部**：`mode: "replace"`，`items` 只包含勾选「同步到手表」的条目；手表端以该列表整体替换（手机上删除或改为「仅本机」的条目随之从手表移除）。
+- **推送此条**：`mode: "merge"`，`items` 只含 1 条；只新增或更新该 id，不影响手表上其它条目。
+- **清空手表**：`velaotp.clear`（`includePin: false`）。
+- 成功送达后伴生端才把对应条目的内容指纹写入本地 `synced`；`watch`、`synced` 是手机侧字段，不会出现在载荷里。
+
+## 6. 兼容性约定
 
 - 新增可选字段不升版本；删除字段、改变既有字段语义必须升 `version`。
 - 手表端实现见 `watch-app/src/common/scripts/protocol.js`，测试见 `watch-app/test/run.mjs`。

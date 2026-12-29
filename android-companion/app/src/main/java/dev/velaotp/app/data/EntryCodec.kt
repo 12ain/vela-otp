@@ -20,6 +20,8 @@ object EntryCodec {
                     .put("period", entry.period)
                     .put("category", entry.category)
                     .put("pinned", entry.pinned)
+                    .put("watch", entry.watch)
+                    .put("synced", entry.synced)
             )
         }
         return array.toString()
@@ -48,7 +50,10 @@ object EntryCodec {
                     digits = obj.optInt("digits", 6),
                     period = obj.optInt("period", 30),
                     category = OtpAuthParser.clip(obj.optString("category", "默认"), 32),
-                    pinned = obj.optBoolean("pinned", false)
+                    pinned = obj.optBoolean("pinned", false),
+                    // Missing in files written before 0.3.0: include in watch sync, not yet pushed.
+                    watch = obj.optBoolean("watch", true),
+                    synced = obj.optString("synced", "")
                 )
             )
         }

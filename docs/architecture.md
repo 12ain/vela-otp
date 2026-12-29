@@ -7,7 +7,7 @@
 │  Bitwarden 导出 JSON / otpauth 文本                               │
 │        │                                                          │
 │        ▼                                                          │
-│  android-companion  ── 解析、去重、本机算码（RFC 6238）、生成同步载荷 │
+│  android-companion  ── 解析、去重、本机算码、应用锁、条目编辑与同步状态  │
 │        │  WatchTransport（XMS 穿戴 SDK，同包名 + 同签名）           │
 └────────┼──────────────────────────────────────────────────────────┘
          │  system.interconnect（JSON 字符串）
@@ -38,7 +38,8 @@
 
 | 键 | 内容 | 是否敏感 |
 |---|---|---|
-| `vo_vault` | 加密后的条目库（JSON 信封，见 `vault.js`） | 密文，可公开 |
+| `vo_vault_0..n-1` + `vo_vault_n` | 加密后的条目库（JSON 信封按 1500 字符分块；`vo_vault_n` 为块数） | 密文，可公开 |
+| `vo_vault` | 0.1.0 的单键格式；存在块清单时不再读取，下次写入时清除 | 密文，可公开 |
 | `vo_pin_fail` | 连续 PIN 失败次数 | 否 |
 | `vo_meta` | `{ version, createdAt, lastSyncAt, lastSyncCount }` | 否 |
 | `vo_recent` | 最近使用条目 id 列表（最多 5 个） | 否 |
@@ -50,8 +51,9 @@
 
 1. 用户从 Bitwarden 导出未加密 JSON，经 `tools/bw2otpauth.py` 或 Android 伴生端导入，
    抽取 `login.totp`（`otpauth://` URI）→ 规范化条目。
-2. 条目导入后即可在手机端本机出码（列表每秒刷新，点击复制），也可由伴生端生成协议 v1 载荷，
-   经 `interconnect` 发给手表快应用（同包名 `dev.velaotp.app`）。
+2. 条目导入后即可在手机端本机出码（卡片每秒刷新，点卡片进入面板复制或编辑），也可由伴生端生成协议 v1 载荷，
+   经 `interconnect` 发给手表快应用（同包名 `dev.velaotp.app`）。「推送全部」用 `replace` 只发送
+   `watch=true` 的条目；条目面板的「推送此条」用 `merge` 只增改一条。
 3. 手表端 `protocol.js` 校验后写入内存待落盘列表；若尚未设置 PIN，先提示设置 PIN 再保存
    （未设置前不允许写入明文）。
 4. 之后每次解锁都在内存解密，退出/切后台即清空内存。
@@ -62,8 +64,13 @@
 |---|---|
 | `data/OtpAuthParser.kt` | 解析 otpauth URI；默认值与校验规则同 `protocol.js` / `bw2otpauth.py`，id 规则三端一致 |
 | `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
-| `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储 |
+| `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储（含手机侧字段 `watch`、`synced`） |
+| `model/TotpEntry.kt` | 条目模型；`fingerprint()` 覆盖表盘展示的全部字段，`syncState` 派生 已同步 / 待推送 / 仅本机 |
 | `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
+| `data/AppLock.kt` | 应用锁：`PinCrypto`（PBKDF2-HMAC-SHA256 120k 轮、随机 16 字节盐、常量时间比较，纯 JVM 可单测）+ SharedPreferences 哈希存储 |
+| `ui/CompanionScreen.kt` | 三个 Tab（验证码 / 手表 / 设置）、卡片列表与实时倒计时、推送状态机（全部 replace / 单条 merge / 清空） |
+| `ui/EntrySheet.kt` | 条目面板：实时预览、编辑全部字段、同步开关、单条推送、删除 |
+| `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen` 与设置页 `PinDialog`（设置 / 修改 / 关闭） |
 | `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
 | `sync/WatchTransport.kt` | 传输接口、`ExportTransport`（剪贴板兜底，始终可用）、`Transports` 反射加载 |
 | `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |
@@ -82,3 +89,7 @@
 | 载荷明文过 BLE | 与社区既有实现同信任域；端到端加密列入路线图 |
 | 手机端算码用 `javax.crypto` 而非复用 JS | 平台自带 HMAC 更快且可直接在 JVM 单测；两端共用 RFC 6238 向量保证结果一致（同 secret/时间必得同码） |
 | 保留 `applicationId = dev.velaotp.app`，只改显示名 | 改包名会破坏与 RPK 的同包名 + 同签名校验，直连推送会再次报 `fingerprint verify failed` |
+| 同步状态用「内容指纹」而不是手动标记 | 推送成功时把 `fingerprint()` 写入 `synced`；之后改动任何展示字段（含置顶）都会让指纹失配 → 自动回到「待推送」，不会出现「已同步」却不一致的假象 |
+| `watch`、`synced` 不进入协议 | `SyncPayload` 逐字段手写 JSON，手机侧字段不会泄漏到手表；手表端 `normalizeItem` 也忽略未知字段 |
+| 剪贴板导出不算「已同步」 | 该通道无法确认送达，只有 `xms` 直连成功回调后才写入 `synced` |
+| 条目库分块存储 | 防 Vela KV 单值长度限制（虽然 2026-12-29 的写入失败真因是 `sealWithMaster` 缺 IV，见 security.md） |
