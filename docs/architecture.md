@@ -64,7 +64,7 @@
 |---|---|
 | `data/OtpAuthParser.kt` | 解析 otpauth URI；默认值与校验规则同 `protocol.js` / `bw2otpauth.py`，id 规则三端一致 |
 | `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
-| `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储（含手机侧字段 `watch`、`synced`） |
+| `data/VaultDb.kt` | SQLiteOpenHelper（`velaotp.db` v1）：`entries(id, payload, pos, updated_at)` 与 `kv(k, v)`；schema 版本化供升级迁移 |\n| `data/VaultRepository.kt` | 单例数据层：DEK 管理、PIN/恢复码/设备密钥包裹（`security` kv）、条目 AES-GCM 加解密、快照、旧 SharedPreferences 迁移 |\n| `data/CryptoBox.kt` / `data/DeviceKey.kt` | AES-256-GCM 信封（`v1:`）与 PBKDF2；Android Keystore 设备包裹密钥（`d1:`） |\n| `data/BackupManager.kt` | 可移植加密备份文件（PBKDF2 + AES-256-GCM，含条目/快照/主题）编码与解码 |\n| `data/EntryCodec.kt`、`data/EntryStore.kt` | 条目 JSON 编解码；EntryStore 现委托给 VaultRepository（保留原 API） |
 | `model/TotpEntry.kt` | 条目模型；`fingerprint()` 覆盖表盘展示的全部字段，`syncState` 派生 已同步 / 待推送 / 仅本机 |
 | `model/EntryFilter.kt` | 手机端搜索与筛选（纯函数）：按名称/账号/分类分词匹配 + 状态/分类过滤 |
 | `data/QrPayload.kt` | ZXing 本地解码二维码亮度平面 → otpauth URI → 新条目（watch=true、synced=""，未处理） |

@@ -344,7 +344,7 @@ export default {
   width: 116px;
   height: 58px;
   margin-bottom: 8px;
-  border-radius: 12px;
+  border-radius: 9px;
   background-color: #171a20;
   align-items: center;
   justify-content: center;

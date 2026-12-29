@@ -5,42 +5,21 @@ import dev.velaotp.app.model.TotpEntry
 import dev.velaotp.app.model.WatchSnapshot
 
 /**
- * Local persistence in the app-private SharedPreferences file.
- * NOTE: entries are stored as plaintext JSON in the app sandbox (same trust model as the watch's
- * encrypted vault only after it is pushed). Do not back up or share this file.
+ * DB-backed entry + snapshot store. All payloads are AES-256-GCM encrypted inside SQLite by
+ * [VaultRepository]; this class just keeps the small API the UI already uses.
  */
 class EntryStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val repo = VaultRepository.get(context)
 
-    fun load(): List<TotpEntry> = EntryCodec.decode(prefs.getString(KEY_ENTRIES, "[]") ?: "[]")
+    fun load(): List<TotpEntry> = repo.loadEntries()
 
-    fun save(entries: List<TotpEntry>) {
-        prefs.edit().putString(KEY_ENTRIES, EntryCodec.encode(entries)).apply()
-    }
+    fun save(entries: List<TotpEntry>) = repo.saveEntries(entries)
 
-    fun clear() {
-        prefs.edit().remove(KEY_ENTRIES).apply()
-    }
+    fun clear() = repo.clearEntries()
 
-    /** Last snapshot read from the watch (velaotp.state); null when never pulled. */
-    fun loadSnapshot(): WatchSnapshot? {
-        val at = prefs.getLong(KEY_SNAPSHOT_AT, 0L)
-        val json = prefs.getString(KEY_SNAPSHOT_ITEMS, null) ?: return null
-        if (at <= 0L) return null
-        return WatchSnapshot(EntryCodec.decode(json), at)
-    }
+    fun loadSnapshot(): WatchSnapshot? = repo.loadSnapshot()
 
-    fun saveSnapshot(items: List<TotpEntry>, at: Long = System.currentTimeMillis()) {
-        prefs.edit()
-            .putLong(KEY_SNAPSHOT_AT, at)
-            .putString(KEY_SNAPSHOT_ITEMS, EntryCodec.encode(items))
-            .apply()
-    }
+    fun saveSnapshot(items: List<TotpEntry>, at: Long = System.currentTimeMillis()) = repo.saveSnapshot(items, at)
 
-    private companion object {
-        const val PREFS = "velaotp_entries"
-        const val KEY_ENTRIES = "entries_v1"
-        const val KEY_SNAPSHOT_AT = "snapshot_at"
-        const val KEY_SNAPSHOT_ITEMS = "snapshot_items"
-    }
+    fun clearSnapshot() = repo.clearSnapshot()
 }

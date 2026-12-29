@@ -49,7 +49,7 @@ import * as store from '../../common/scripts/store'
 import * as font from '../../common/scripts/font'
 import * as sync from '../../common/scripts/sync'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 
 export default {
   private: {
@@ -196,7 +196,7 @@ export default {
 .pill {
   height: 40px;
   padding: 0 16px;
-  border-radius: 16px;
+  border-radius: 13px;
   background-color: #171a20;
   align-items: center;
   justify-content: center;
@@ -211,7 +211,7 @@ export default {
   margin-top: 14px;
   width: 100%;
   padding: 8px 18px;
-  border-radius: 16px;
+  border-radius: 13px;
   background-color: #16181d;
   flex-direction: column;
 }
@@ -245,7 +245,7 @@ export default {
   margin-top: 12px;
   width: 100%;
   height: 56px;
-  border-radius: 14px;
+  border-radius: 11px;
   background-color: #171a20;
   align-items: center;
   justify-content: center;
@@ -272,7 +272,7 @@ export default {
 .font-opt {
   margin-left: 6px;
   padding: 5px 10px;
-  border-radius: 8px;
+  border-radius: 5px;
   background-color: #1f2530;
 }
 

@@ -325,7 +325,7 @@ export default {
 .pill {
   height: 40px;
   padding: 0 16px;
-  border-radius: 16px;
+  border-radius: 13px;
   background-color: #171a20;
   align-items: center;
   justify-content: center;
@@ -390,7 +390,7 @@ export default {
   height: 84px;
   margin-bottom: 8px;
   padding: 0 18px;
-  border-radius: 16px;
+  border-radius: 13px;
   background-color: #141922;
   flex-direction: row;
   align-items: center;

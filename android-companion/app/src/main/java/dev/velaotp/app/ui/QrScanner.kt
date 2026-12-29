@@ -108,15 +108,15 @@ fun QrScannerDialog(onDismiss: () -> Unit, onResult: (String) -> Boolean) {
                 ) {
                     Text("扫描 otpauth:// 二维码", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White))
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = Color(0x99000000),
                         border = BorderStroke(1.dp, Color(0x55FFFFFF)),
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp))
                     ) {
                         Text(
                             "关闭",
                             style = TextStyle(fontSize = 14.sp, color = Color.White),
-                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDismiss).padding(horizontal = 14.dp, vertical = 7.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -125,7 +125,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onResult: (String) -> Boolean) {
                 Surface(
                     color = Color.Transparent,
                     border = BorderStroke(2.dp, VelaPalette.Mint.copy(alpha = 0.85f)),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.align(Alignment.Center).size(236.dp)
                 ) {}
                 Text(

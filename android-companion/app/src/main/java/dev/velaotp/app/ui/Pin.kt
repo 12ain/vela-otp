@@ -82,13 +82,13 @@ private fun PinKeypad(
                     val isDelete = label == "删除"
                     val enabled = !isConfirm || confirmEnabled
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = if (isConfirm) (if (confirmEnabled) VelaPalette.Mint else VelaPalette.PanelHi) else VelaPalette.Panel,
                         border = if (isConfirm) null else BorderStroke(1.dp, VelaPalette.Hair),
                         modifier = Modifier
                             .weight(1f)
                             .height(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .then(
                                 if (enabled) Modifier.clickable {
                                     when {
@@ -165,7 +165,7 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(12.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)
@@ -184,7 +184,7 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(VelaPalette.Ink)
                                 .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
@@ -234,7 +234,7 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                         Text(
                             "取消",
                             style = body(14, VelaPalette.TextMid),
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onDismiss).padding(horizontal = 16.dp, vertical = 8.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).clickable(onClick = onDismiss).padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
                     else -> {
@@ -250,7 +250,7 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                             newRecovery,
                             style = mono(21, VelaPalette.Mint, weight = FontWeight.SemiBold),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(VelaPalette.Ink)
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         )
@@ -259,7 +259,7 @@ private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> 
                             "复制到剪贴板",
                             style = body(13, VelaPalette.Mint),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(3.dp))
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("recovery code", newRecovery))
@@ -283,9 +283,9 @@ private fun DialogAction(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         color = if (enabled) VelaPalette.Mint else VelaPalette.PanelHi,
-        modifier = modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick)
+        modifier = modifier.height(48.dp).clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Text(label, style = body(15, if (enabled) VelaPalette.MintInk else VelaPalette.TextLo, weight = FontWeight.SemiBold))
@@ -368,7 +368,7 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
                     "忘记 PIN？",
                     style = body(13, VelaPalette.TextMid),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(4.dp))
                         .clickable { recoveryOpen = true }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
@@ -457,7 +457,7 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(12.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
@@ -475,7 +475,7 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                         recoveryCode,
                         style = mono(21, VelaPalette.Mint, weight = FontWeight.SemiBold),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(VelaPalette.Ink)
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     )
@@ -484,7 +484,7 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                         "复制到剪贴板",
                         style = body(13, VelaPalette.Mint),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(3.dp))
                             .clickable {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("recovery code", recoveryCode))
@@ -523,7 +523,7 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                         "取消",
                         style = body(14, VelaPalette.TextMid),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(3.dp))
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     )

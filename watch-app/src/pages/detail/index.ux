@@ -249,7 +249,7 @@ export default {
 .bar-btn {
   height: 44px;
   padding: 0 16px;
-  border-radius: 17px;
+  border-radius: 14px;
   background-color: #171a20;
   align-items: center;
   justify-content: center;
@@ -330,7 +330,7 @@ export default {
   margin-top: 14px;
   height: 44px;
   padding: 0 22px;
-  border-radius: 18px;
+  border-radius: 15px;
   background-color: #2a1616;
   align-items: center;
   justify-content: center;

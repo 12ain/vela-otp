@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.velaotp.app.data.AppLock
 import dev.velaotp.app.data.ThemeStore
+import dev.velaotp.app.data.VaultRepository
 import dev.velaotp.app.ui.CompanionApp
 import dev.velaotp.app.ui.LockScreen
 import dev.velaotp.app.ui.VelaOtpTheme
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val appContext = LocalContext.current.applicationContext
+                val repo = remember { VaultRepository.get(appContext) }
                 val lock = remember { AppLock(appContext) }
                 // Cold start with a PIN configured always lands on the lock screen.
                 var locked by remember { mutableStateOf(lock.isEnabled()) }
@@ -64,6 +66,8 @@ class MainActivity : ComponentActivity() {
                     onBackground = { leftAt = System.currentTimeMillis() }
                     onForeground = {
                         if (leftAt > 0L && lock.isEnabled() && System.currentTimeMillis() - leftAt > GRACE_MS) {
+                            // Drop the in-memory data key so the vault must be unlocked again.
+                            repo.lock()
                             locked = true
                         }
                         leftAt = 0L
