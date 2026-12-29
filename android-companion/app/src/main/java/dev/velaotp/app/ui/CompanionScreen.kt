@@ -13,9 +13,11 @@ import androidx.biometric.BiometricManager
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -104,7 +106,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.8.1"
+private const val APP_VERSION = "v0.8.2"
 
 enum class CompanionTab(val label: String) {
     PHONE("验证码"),
@@ -527,6 +529,10 @@ fun CompanionApp(lock: AppLock) {
                         pendingCount = pendingCount,
                         localCount = localCount,
                         onOpenEntry = { detailId = it.id },
+                        onCopyEntry = { entry ->
+                            val now = System.currentTimeMillis()
+                            copyCode(entry, Totp.code(entry, now), Totp.remainingSeconds(entry.period, now))
+                        },
                         onOpenImport = { importMenu = true },
                         onAddEntry = { creating = true },
                         onScanQr = { scanning = true },
@@ -798,6 +804,7 @@ private fun PhoneTab(
     pendingCount: Int,
     localCount: Int,
     onOpenEntry: (TotpEntry) -> Unit,
+    onCopyEntry: (TotpEntry) -> Unit,
     onOpenImport: () -> Unit,
     onAddEntry: () -> Unit,
     onScanQr: () -> Unit,
@@ -879,11 +886,19 @@ private fun PhoneTab(
                     }
                 }
             }
-            item { Spacer(Modifier.height(14.dp)) }
+            item {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "点按复制验证码 · 长按查看详情",
+                    style = body(11, VelaPalette.TextLo),
+                    modifier = Modifier.padding(start = 2.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+            }
 
             if (visible.isEmpty()) {
                 item {
-                    Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         Text("没有匹配的条目", style = body(15, VelaPalette.TextHi, weight = FontWeight.Medium))
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -902,7 +917,12 @@ private fun PhoneTab(
                 }
             } else {
                 items(visible, key = { it.id }, contentType = { "entry" }) { entry ->
-                    EntryCard(entry = entry, tick = tick, onClick = { onOpenEntry(entry) })
+                    EntryCard(
+                        entry = entry,
+                        tick = tick,
+                        onCopy = { onCopyEntry(entry) },
+                        onOpenDetail = { onOpenEntry(entry) }
+                    )
                     Spacer(Modifier.height(10.dp))
                 }
             }
@@ -1071,8 +1091,13 @@ private fun SummaryChip(label: String, color: Color) {
     }
 }
 
+/**
+ * Tap copies the current code (the high-frequency action); long-press opens the read-only detail
+ * sheet, matching the tap-to-copy convention of authenticator apps.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EntryCard(entry: TotpEntry, tick: State<Long>, onClick: () -> Unit) {
+private fun EntryCard(entry: TotpEntry, tick: State<Long>, onCopy: () -> Unit, onOpenDetail: () -> Unit) {
     val meta = metaText(entry)
 
     Box(
@@ -1081,7 +1106,12 @@ private fun EntryCard(entry: TotpEntry, tick: State<Long>, onClick: () -> Unit) 
             .background(VelaPalette.Panel, RoundedCornerShape(8.dp))
             .border(1.dp, VelaPalette.Hair, RoundedCornerShape(8.dp))
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClickLabel = "复制验证码",
+                onLongClickLabel = "查看详情",
+                onClick = onCopy,
+                onLongClick = onOpenDetail
+            )
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 13.dp),
