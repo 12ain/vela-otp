@@ -1,7 +1,9 @@
 // Interconnect glue: receives sync payloads from the phone companion (docs/protocol.md).
 // Messages are only applied while the vault is unlocked; otherwise the error is recorded in vo_meta.
+//
+// system.interconnect is OPTIONAL: some Vela images (e.g. the Vela 5 watch emulator) do not expose
+// the feature. Loading it lazily inside try/catch keeps the rest of the app usable on such devices.
 
-import interconnect from '@system.interconnect'
 import * as protocol from './protocol'
 import * as session from './session'
 import * as store from './store'
@@ -9,6 +11,24 @@ import { pruneRecent } from './state'
 
 let connection = null
 let listener = null
+let probeDone = false
+
+function getConnection() {
+  if (connection) return connection
+  if (probeDone) return null
+  probeDone = true
+  try {
+    // Dynamic require so a missing feature cannot break module evaluation of importing pages.
+    const mod = require('@system.interconnect')
+    const api = mod && mod.default ? mod.default : mod
+    if (api && typeof api.instance === 'function') {
+      connection = api.instance()
+    }
+  } catch (error) {
+    connection = null
+  }
+  return connection
+}
 
 function extractPayload(raw) {
   if (raw == null) return null
@@ -68,19 +88,26 @@ function handleMessage(raw) {
 }
 
 // Registers the interconnect listener and the refresh callback. Safe to call on every page show.
+// Returns false when the platform has no interconnect feature (app still works offline).
 export function attach(onUpdated) {
   listener = onUpdated
+  const conn = getConnection()
+  if (!conn) return false
   try {
-    if (!connection) connection = interconnect.instance()
-    connection.onmessage = function (raw) {
+    conn.onmessage = function (raw) {
       handleMessage(raw)
     }
-    connection.onerror = function () {
+    conn.onerror = function () {
       notify({ error: 'interconnect_error' })
     }
+    return true
   } catch (error) {
-    connection = null
+    return false
   }
+}
+
+export function isAvailable() {
+  return getConnection() !== null
 }
 
 export function detachListener() {

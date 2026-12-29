@@ -78,3 +78,34 @@ cd android-companion
 2. 跑完三套测试；
 3. 打 tag `vX.Y.Z`，附 `.rpk`、APK 与 SHA-256 校验和；
 4. 在 Release Notes 中列出协议或存储格式变更。
+
+## 在 Vela 5 模拟器上验证（无 AIoT-IDE GUI 也可）
+
+AIoT-IDE 自带 `~/.vela/sdk`（模拟器 + 系统镜像）与 `~/.vela/vvd/Vela_Virtual_Device.vvd`（REDMI Watch 5 / 432×514）。
+`npx aiot start` 对旧版虚拟设备可能报 "this emulator is unavailable"；可直接用 adb 驱动：
+
+```bash
+# 1) 启动模拟器（后台），ADB 在 127.0.0.1:5555，gRPC 在 127.0.0.1:8554
+~/.vela/sdk/emulator/darwin-aarch64/emulator -vela -avd Vela_Virtual_Device -show-kernel \
+  -qt-hide-window -qemu -device virtio-snd,bus=virtio-mmio-bus.2 -allow-host-audio -semihosting -smp 2
+adb connect 127.0.0.1:5555
+
+# 2) 部署与启动（Vela 5 实例：appDir=/data/app，pm install，am start）
+adb -s emulator-5554 push dist/dev.velaotp.app.debug.0.1.0.rpk /data/app/dev.velaotp.app.rpk
+adb -s emulator-5554 shell pm install /data/app/dev.velaotp.app.rpk   # onInstallResult: ...(success 0)
+adb -s emulator-5554 shell am start dev.velaotp.app
+
+# 3) 日志与截图
+#    应用日志直接混在模拟器 stdout 中（[AIOTJS]/[FEATURE]）；adb logcat 不可用
+#    截图：模拟器 gRPC android.emulation.control.EmulatorController/getScreenshot（8554），
+#    可用 @aiot-toolkit/emulator 自带的 proto（lib/static/proto/emulator_controller.proto）
+#    模拟器无 screencap；`am stop` 可能触发 vappxms data abort 导致内核 panic，重启用 `adb shell reboot`
+```
+
+在模拟器上已确认的坑（真机同样适用）：
+
+- `app.ux` 必须写成 `<script> export default {...} </script>`；裸 JS 会被编译成空脚本，启动即 `TypeError ... 'style' of null`。
+- 每个页面被编成独立包，**模块级单例不跨页共享**；会话状态挂在 `globalThis`（见 `session.js`）。
+- Vela 5 模拟器镜像**没有 `system.interconnect`** 能力：`sync.js` 用 try/catch 内的动态 `require` 可选加载，缺能力时应用照常离线可用。
+- 模拟器（无硬件加速）上纯 JS KDF：4096 轮 >2 分钟、64 轮 12.2s、16 轮约 3–5s；真机预计快 5–10 倍，`KDF_ROUNDS` 可按真机实测调整。
+- 手表字体缺 `⌫` 字形（显示为方框），键盘用中文「删除」。

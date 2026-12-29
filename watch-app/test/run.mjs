@@ -238,7 +238,7 @@ test('vault performance sanity: seal + open 30 items under 2s in Node', () => {
   const ms = Date.now() - t0
   ok(res.ok && res.items.length === 30)
   ok(ms < 2000, 'took ' + ms + 'ms')
-  console.log('      seal+open (30 items, 4096 rounds): ' + ms + 'ms in Node')
+  console.log('      seal+open (30 items, KDF_ROUNDS rounds): ' + ms + 'ms in Node')
 })
 
 console.log('protocol')

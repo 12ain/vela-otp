@@ -32,7 +32,7 @@ export default {
     errorText: '',
     pinLen: 6,
     ready: false,
-    keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '确定']
+    keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '删除', '0', '确定']
   },
 
   onShow() {
@@ -78,7 +78,7 @@ export default {
 
   press(key) {
     if (!this.ready) return
-    if (key === '⌫') {
+    if (key === '删除') {
       this.input = this.input.slice(0, this.input.length - 1)
       this.syncMasked()
       return

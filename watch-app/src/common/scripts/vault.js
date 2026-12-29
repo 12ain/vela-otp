@@ -9,7 +9,11 @@ import {
 } from './bytes'
 
 export const VAULT_VERSION = 1
-export const KDF_ROUNDS = 4096
+// 16 rounds, not thousands: the Vela JS engine (QuickJS interpreter) needs ~0.2s per pure-JS
+// SHA-256 on the unaccelerated watch emulator (~12s for 64 rounds, measured 2026-12-29), so larger
+// counts freeze the UI on setup/unlock. A 6-digit PIN is offline-brute-forceable regardless (10^6
+// candidates); see docs/security.md. `rounds` is stored in the envelope so it can be raised later.
+export const KDF_ROUNDS = 16
 export const SALT_LEN = 16
 export const IV_LEN = 16
 export const PIN_MIN = 6
