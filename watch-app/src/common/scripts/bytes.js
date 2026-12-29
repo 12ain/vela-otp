@@ -58,18 +58,27 @@ export function utf8Decode(bytes) {
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 export function bytesToBase64(bytes) {
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
+  const parts = []
+  const len = bytes.length
+  for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i] & 0xff
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
-    out += B64[b0 >> 2]
-    out += B64[((b0 & 0x03) << 4) | (b1 >> 4)]
-    out += i + 1 < bytes.length ? B64[((b1 & 0x0f) << 2) | (b2 >> 6)] : '='
-    out += i + 2 < bytes.length ? B64[b2 & 0x3f] : '='
+    const b1 = i + 1 < len ? bytes[i + 1] & 0xff : 0
+    const b2 = i + 2 < len ? bytes[i + 2] & 0xff : 0
+    parts.push(
+      B64[b0 >> 2] +
+      B64[((b0 & 0x03) << 4) | (b1 >> 4)] +
+      (i + 1 < len ? B64[((b1 & 0x0f) << 2) | (b2 >> 6)] : '=') +
+      (i + 2 < len ? B64[b2 & 0x3f] : '=')
+    )
   }
-  return out
+  return parts.join('')
 }
+
+const B64_LOOKUP = (function () {
+  const t = {}
+  for (let i = 0; i < B64.length; i++) t[B64[i]] = i
+  return t
+})()
 
 export function base64ToBytes(text) {
   const clean = String(text).replace(/[\s=]/g, '')
@@ -77,8 +86,8 @@ export function base64ToBytes(text) {
   let buffer = 0
   let bits = 0
   for (let i = 0; i < clean.length; i++) {
-    const idx = B64.indexOf(clean[i])
-    if (idx < 0) throw new Error('invalid base64')
+    const idx = B64_LOOKUP[clean[i]]
+    if (idx == null) throw new Error('invalid base64')
     buffer = (buffer << 6) | idx
     bits += 6
     if (bits >= 8) {

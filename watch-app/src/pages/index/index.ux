@@ -15,8 +15,8 @@
       <text class="empty-copy" style="font-size: {{ fs.emptyCopy }}px">保持解锁状态，从手机端「腕上验证器」推送同步</text>
     </div>
 
-    <scroll class="list" scroll-y="true" if="{{ rows.length > 0 }}">
-      <div class="row" for="{{ rows }}" onclick="onRow($item)">
+    <list class="list" if="{{ rows.length > 0 }}">
+      <list-item for="{{ rows }}" class="row" style="height: {{ $item.h }}px" onclick="onRow($item)">
         <text class="section" if="{{ $item.kind === 'header' }}" style="font-size: {{ fs.section }}px">{{ $item.text }}</text>
         <div class="card" if="{{ $item.kind === 'item' }}">
           <div class="card-left">
@@ -29,8 +29,8 @@
             <text class="remain remain-warn" if="{{ $item.expiring }}" style="font-size: {{ fs.remain }}px">{{ $item.remainText }}</text>
           </div>
         </div>
-      </div>
-    </scroll>
+      </list-item>
+    </list>
   </div>
 </template>
 
@@ -51,6 +51,8 @@ export default {
     recentIds: [],
     timer: null,
     alive: false,
+    codeCache: null,
+    lastSec: 0,
     fs: { title: 33, pill: 20, sub: 18, emptyTitle: 26, emptyCopy: 19, section: 18, issuer: 25, account: 18, code: 35, remain: 17 }
   },
 
@@ -155,14 +157,17 @@ export default {
     const items = session.getItems()
     const sections = state.buildSections(items, this.recentIds)
     const now = Date.now()
+    if (!this.codeCache) this.codeCache = {}
+    const cache = this.codeCache
     const rows = []
 
     const pushItems = (title, list) => {
       if (!list || list.length === 0) return
-      rows.push({ kind: 'header', key: 'h-' + title, text: title })
+      rows.push({ kind: 'header', key: 'h-' + title, text: title, h: 38 })
       for (let i = 0; i < list.length; i++) {
         const item = list[i]
-        const st = totp.tokenState(item, now)
+        // HMAC is only recomputed when the 30s/60s step rolls over; every tick reuses it.
+        const st = totp.cachedTokenState(cache, item, now)
         rows.push({
           kind: 'item',
           key: item.id,
@@ -171,7 +176,8 @@ export default {
           sub: item.account || '',
           code: st.grouped,
           remainText: st.remaining + 's',
-          expiring: st.expiring
+          expiring: st.expiring,
+          h: 96
         })
       }
     }
@@ -186,19 +192,32 @@ export default {
 
   startTicker() {
     this.stopTicker()
-    this.timer = setInterval(() => {
-      if (!session.isUnlocked()) {
-        this.stopTicker()
-        router.replace({ uri: '/pages/lock' })
-        return
-      }
-      this.refreshRows()
-    }, 1000)
+    const schedule = () => {
+      if (!this.alive) return
+      const now = Date.now()
+      const wait = 1000 - (now % 1000) + 15
+      this.timer = setTimeout(() => {
+        this.timer = null
+        if (!this.alive) return
+        if (!session.isUnlocked()) {
+          this.stopTicker()
+          router.replace({ uri: '/pages/lock' })
+          return
+        }
+        const sec = Math.floor(Date.now() / 1000)
+        if (sec !== this.lastSec) {
+          this.lastSec = sec
+          this.refreshRows()
+        }
+        schedule()
+      }, wait)
+    }
+    schedule()
   },
 
   stopTicker() {
     if (this.timer) {
-      clearInterval(this.timer)
+      clearTimeout(this.timer)
       this.timer = null
     }
   },

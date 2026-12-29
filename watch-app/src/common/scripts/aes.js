@@ -75,7 +75,7 @@ function expandKey256(key) {
     if (i % 8 === 0) {
       temp = subWord(rotWord(temp))
       temp[0] ^= rcon
-      rcon = gmul(rcon, 2)
+      rcon = MUL2[rcon]
     } else if (i % 8 === 4) {
       temp = subWord(temp)
     }
@@ -95,29 +95,54 @@ function addRoundKey(state, words, round) {
   }
 }
 
+// Out-of-place ShiftRows permutations (state is column-major: index = row + col*4).
+const SHIFT_FWD = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11]
+const SHIFT_INV = [0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3]
+
 function shiftRows(s, inverse) {
-  const out = s.slice()
-  for (let r = 1; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      const src = inverse ? (c - r + 4) % 4 : (c + r) % 4
-      out[r + c * 4] = s[r + src * 4]
-    }
-  }
-  for (let i = 0; i < 16; i++) s[i] = out[i]
+  const p = inverse ? SHIFT_INV : SHIFT_FWD
+  const a0 = s[p[0]], a1 = s[p[1]], a2 = s[p[2]], a3 = s[p[3]]
+  const a4 = s[p[4]], a5 = s[p[5]], a6 = s[p[6]], a7 = s[p[7]]
+  const a8 = s[p[8]], a9 = s[p[9]], a10 = s[p[10]], a11 = s[p[11]]
+  const a12 = s[p[12]], a13 = s[p[13]], a14 = s[p[14]], a15 = s[p[15]]
+  s[0] = a0; s[1] = a1; s[2] = a2; s[3] = a3
+  s[4] = a4; s[5] = a5; s[6] = a6; s[7] = a7
+  s[8] = a8; s[9] = a9; s[10] = a10; s[11] = a11
+  s[12] = a12; s[13] = a13; s[14] = a14; s[15] = a15
 }
 
+// GF(2^8) multiply-by-constant tables. Replaces 64 gmul() loop calls per round per block
+// (13 entries used to take ~170 s to encrypt on the unaccelerated emulator; see docs/development.md).
+function mulTable(c) {
+  const t = new Array(256)
+  for (let i = 0; i < 256; i++) t[i] = gmul(i, c)
+  return t
+}
+const MUL2 = mulTable(2)
+const MUL3 = mulTable(3)
+const MUL9 = mulTable(9)
+const MUL11 = mulTable(11)
+const MUL13 = mulTable(13)
+const MUL14 = mulTable(14)
+
 function mixColumns(s, inverse) {
-  const m = inverse ? [0x0e, 0x0b, 0x0d, 0x09] : [0x02, 0x03, 0x01, 0x01]
   for (let c = 0; c < 4; c++) {
     const i = c * 4
     const a0 = s[i]
     const a1 = s[i + 1]
     const a2 = s[i + 2]
     const a3 = s[i + 3]
-    s[i] = gmul(a0, m[0]) ^ gmul(a1, m[1]) ^ gmul(a2, m[2]) ^ gmul(a3, m[3])
-    s[i + 1] = gmul(a0, m[3]) ^ gmul(a1, m[0]) ^ gmul(a2, m[1]) ^ gmul(a3, m[2])
-    s[i + 2] = gmul(a0, m[2]) ^ gmul(a1, m[3]) ^ gmul(a2, m[0]) ^ gmul(a3, m[1])
-    s[i + 3] = gmul(a0, m[1]) ^ gmul(a1, m[2]) ^ gmul(a2, m[3]) ^ gmul(a3, m[0])
+    if (inverse) {
+      s[i] = MUL14[a0] ^ MUL11[a1] ^ MUL13[a2] ^ MUL9[a3]
+      s[i + 1] = MUL9[a0] ^ MUL14[a1] ^ MUL11[a2] ^ MUL13[a3]
+      s[i + 2] = MUL13[a0] ^ MUL9[a1] ^ MUL14[a2] ^ MUL11[a3]
+      s[i + 3] = MUL11[a0] ^ MUL13[a1] ^ MUL9[a2] ^ MUL14[a3]
+    } else {
+      s[i] = MUL2[a0] ^ MUL3[a1] ^ a2 ^ a3
+      s[i + 1] = a0 ^ MUL2[a1] ^ MUL3[a2] ^ a3
+      s[i + 2] = a0 ^ a1 ^ MUL2[a2] ^ MUL3[a3]
+      s[i + 3] = MUL3[a0] ^ a1 ^ a2 ^ MUL2[a3]
+    }
   }
 }
 

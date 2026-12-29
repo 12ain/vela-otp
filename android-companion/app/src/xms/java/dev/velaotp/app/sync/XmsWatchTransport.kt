@@ -87,12 +87,27 @@ class XmsWatchTransport : WatchTransport {
             val listener = OnMessageReceivedListener { _, data ->
                 onMessage(String(data, Charsets.UTF_8))
             }
-            messageApi.addListener(nodeId, listener)
-                .addOnSuccessListener {
-                    listeningNodeId = nodeId
-                    registeredListener = listener
-                }
-                .addOnFailureListener { error -> onError("监听手表回传失败：${error.message ?: "未知错误"}") }
+            // The SDK rejects a second addListener for the same node with "you have registered"
+            // (e.g. after an app restart while the service still holds the old registration), so on
+            // that error drop the stale registration and retry once.
+            fun attach(attempt: Int) {
+                messageApi.addListener(nodeId, listener)
+                    .addOnSuccessListener {
+                        listeningNodeId = nodeId
+                        registeredListener = listener
+                    }
+                    .addOnFailureListener { error ->
+                        val message = error.message ?: ""
+                        if (attempt == 0 && message.contains("registered", ignoreCase = true)) {
+                            messageApi.removeListener(nodeId)
+                                .addOnSuccessListener { attach(1) }
+                                .addOnFailureListener { attach(1) }
+                        } else {
+                            onError("监听手表回传失败：${error.message ?: "未知错误"}")
+                        }
+                    }
+            }
+            attach(0)
         }
 
         nodeApi.connectedNodes

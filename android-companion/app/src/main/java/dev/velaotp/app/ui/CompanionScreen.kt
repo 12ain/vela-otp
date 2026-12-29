@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +83,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.4.0"
+private const val APP_VERSION = "v0.4.1"
 
 enum class CompanionTab(val label: String) {
     PHONE("手机端"),
@@ -116,11 +118,13 @@ fun CompanionApp(lock: AppLock) {
     var listenError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
 
-    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    // Time lives in a State that only leaf composables read (code cells, countdowns). The root
+    // and the lazy list never recompose on the one-second tick, so scrolling stays smooth.
+    val tick = remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000L - (System.currentTimeMillis() % 1000L) + 20L)
-            nowMs = System.currentTimeMillis()
+            tick.value = System.currentTimeMillis()
         }
     }
 
@@ -404,7 +408,7 @@ fun CompanionApp(lock: AppLock) {
                 when (tab) {
                     CompanionTab.PHONE -> PhoneTab(
                         entries = entries,
-                        nowMs = nowMs,
+                        tick = tick,
                         unhandledCount = unhandledCount,
                         syncedCount = syncedCount,
                         pendingCount = pendingCount,
@@ -417,7 +421,7 @@ fun CompanionApp(lock: AppLock) {
                     CompanionTab.WATCH -> WatchTab(
                         snapshot = snapshot,
                         reconciled = reconciled,
-                        nowMs = nowMs,
+                        tick = tick,
                         watchCount = watchCount,
                         canReceive = transport.canReceive,
                         pulling = pendingRequestId != null,
@@ -466,7 +470,7 @@ fun CompanionApp(lock: AppLock) {
     if (detailed != null) {
         EntryDetailSheet(
             entry = detailed,
-            nowMs = nowMs,
+            tick = tick,
             onDismiss = { detailId = null },
             onCopy = { entry, code, remaining -> copyCode(entry, code, remaining) },
             onEdit = { editId = detailed.id },
@@ -546,7 +550,7 @@ private fun TabBar(current: CompanionTab, pendingCount: Int, onSelect: (Companio
 @Composable
 private fun PhoneTab(
     entries: List<TotpEntry>,
-    nowMs: Long,
+    tick: State<Long>,
     unhandledCount: Int,
     syncedCount: Int,
     pendingCount: Int,
@@ -587,7 +591,7 @@ private fun PhoneTab(
                 Spacer(Modifier.height(16.dp))
             }
             items(entries, key = { it.id }) { entry ->
-                EntryCard(entry = entry, nowMs = nowMs, onClick = { onOpenEntry(entry) })
+                EntryCard(entry = entry, tick = tick, onClick = { onOpenEntry(entry) })
                 Spacer(Modifier.height(10.dp))
             }
         } else {
@@ -623,22 +627,14 @@ private fun SummaryChip(label: String, color: Color) {
 }
 
 @Composable
-private fun EntryCard(entry: TotpEntry, nowMs: Long, onClick: () -> Unit) {
-    val code = remember(entry.secret, entry.algorithm, entry.digits, entry.period, nowMs / 1000L) {
-        Totp.code(entry, nowMs)
-    }
-    val remaining = Totp.remainingSeconds(entry.period, nowMs)
-    val fraction = Totp.remainingFraction(entry.period, nowMs)
-    val expiring = Totp.isExpiring(entry.period, nowMs)
-    val accent = if (expiring) VelaPalette.Coral else VelaPalette.Mint
+private fun EntryCard(entry: TotpEntry, tick: State<Long>, onClick: () -> Unit) {
     val meta = metaText(entry)
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = VelaPalette.Panel,
-        border = BorderStroke(1.dp, VelaPalette.Hair),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .background(VelaPalette.Panel, RoundedCornerShape(18.dp))
+            .border(1.dp, VelaPalette.Hair, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
@@ -678,39 +674,53 @@ private fun EntryCard(entry: TotpEntry, nowMs: Long, onClick: () -> Unit) {
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = Totp.group(code),
-                    style = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 29.sp,
-                        lineHeight = 33.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.sp,
-                        color = if (expiring) VelaPalette.Coral else VelaPalette.TextHi
-                    ),
-                    maxLines = 1
+            EntryCode(entry = entry, tick = tick)
+        }
+    }
+}
+
+/** The only part of a card that changes every second: reads [tick] itself so just this leaf recomposes. */
+@Composable
+private fun EntryCode(entry: TotpEntry, tick: State<Long>) {
+    val nowMs = tick.value
+    val code = remember(entry.secret, entry.algorithm, entry.digits, entry.period, nowMs / 1000L) {
+        Totp.code(entry, nowMs)
+    }
+    val remaining = Totp.remainingSeconds(entry.period, nowMs)
+    val fraction = Totp.remainingFraction(entry.period, nowMs)
+    val expiring = Totp.isExpiring(entry.period, nowMs)
+    val accent = if (expiring) VelaPalette.Coral else VelaPalette.Mint
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            text = Totp.group(code),
+            style = TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 29.sp,
+                lineHeight = 33.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp,
+                color = if (expiring) VelaPalette.Coral else VelaPalette.TextHi
+            ),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(7.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(72.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(VelaPalette.Hair)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction)
+                        .background(accent)
                 )
-                Spacer(Modifier.height(7.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .width(72.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(VelaPalette.Hair)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fraction)
-                                .background(accent)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(text = "${remaining}s", style = mono(12, if (expiring) VelaPalette.Coral else VelaPalette.TextLo))
-                }
             }
+            Spacer(Modifier.width(8.dp))
+            Text(text = "${remaining}s", style = mono(12, if (expiring) VelaPalette.Coral else VelaPalette.TextLo))
         }
     }
 }
@@ -801,7 +811,7 @@ private fun DialogOption(title: String, subtitle: String, onClick: () -> Unit) {
 private fun WatchTab(
     snapshot: WatchSnapshot?,
     reconciled: dev.velaotp.app.sync.ReconcileResult?,
-    nowMs: Long,
+    tick: State<Long>,
     watchCount: Int,
     canReceive: Boolean,
     pulling: Boolean,
@@ -920,7 +930,7 @@ private fun WatchTab(
                 items(conflicts, key = { "c-" + it.phone.id }) { conflict ->
                     ConflictCard(
                         conflict = conflict,
-                        nowMs = nowMs,
+                        tick = tick,
                         onKeepPhone = { onKeepPhone(conflict) },
                         onUseWatch = { onUseWatch(conflict) },
                         onRemoveFromWatch = { onDeleteWatchItem(conflict.watch.id, true) }
@@ -938,7 +948,7 @@ private fun WatchTab(
                 items(watchOnly, key = { "w-" + it.id }) { item ->
                     WatchOnlyCard(
                         item = item,
-                        nowMs = nowMs,
+                        tick = tick,
                         onMigrate = { onMigrate(item) },
                         onRemove = { onDeleteWatchItem(item.id, false) }
                     )
@@ -953,7 +963,7 @@ private fun WatchTab(
                     Spacer(Modifier.height(4.dp))
                 }
                 items(consistent, key = { "s-" + it.id }) { item ->
-                    ConsistentRow(item = item, nowMs = nowMs)
+                    ConsistentRow(item = item, tick = tick)
                     Hairline()
                 }
             }
@@ -1019,7 +1029,7 @@ private fun WatchTab(
 @Composable
 private fun ConflictCard(
     conflict: Conflict,
-    nowMs: Long,
+    tick: State<Long>,
     onKeepPhone: () -> Unit,
     onUseWatch: () -> Unit,
     onRemoveFromWatch: () -> Unit
@@ -1058,6 +1068,7 @@ private fun ConflictCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
+            val nowMs = tick.value
             val phoneCode = Totp.code(phone, nowMs)
             val watchCode = Totp.code(watch, nowMs)
             Text(
@@ -1081,7 +1092,8 @@ private fun ConflictCard(
 }
 
 @Composable
-private fun WatchOnlyCard(item: TotpEntry, nowMs: Long, onMigrate: () -> Unit, onRemove: () -> Unit) {
+private fun WatchOnlyCard(item: TotpEntry, tick: State<Long>, onMigrate: () -> Unit, onRemove: () -> Unit) {
+    val nowMs = tick.value
     val code = remember(item.secret, item.algorithm, item.digits, item.period, nowMs / 1000L) { Totp.code(item, nowMs) }
     Surface(shape = RoundedCornerShape(16.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Sky.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 10.dp)) {
@@ -1117,7 +1129,8 @@ private fun WatchOnlyCard(item: TotpEntry, nowMs: Long, onMigrate: () -> Unit, o
 }
 
 @Composable
-private fun ConsistentRow(item: TotpEntry, nowMs: Long) {
+private fun ConsistentRow(item: TotpEntry, tick: State<Long>) {
+    val nowMs = tick.value
     val code = remember(item.secret, item.algorithm, item.digits, item.period, nowMs / 1000L) { Totp.code(item, nowMs) }
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {

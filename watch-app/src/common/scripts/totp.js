@@ -85,3 +85,31 @@ export function tokenState(item, now) {
     expiring: remainingMs <= 5000
   }
 }
+
+// Same shape as tokenState, but the HMAC is only recomputed when the time step (or the entry's
+// secret/algorithm/digits/period) changes. `cache` is a plain object owned by the page.
+// Why: on the Vela QuickJS engine one HMAC costs tens of ms; recomputing 13 entries every second
+// saturated the JS thread and froze the list UI (measured 1.7 s per refreshRows on the emulator).
+export function cachedTokenState(cache, item, now) {
+  const timestamp = now || Date.now()
+  const period = item.period || 30
+  const digits = item.digits || 6
+  const periodMs = period * 1000
+  const step = Math.floor(timestamp / periodMs)
+  const key = item.id || (item.issuer + '\u0000' + item.account) || 'x'
+  const fp = String(item.secret) + '|' + (item.algorithm || 'SHA1') + '|' + digits + '|' + period
+  let entry = cache[key]
+  if (!entry || entry.step !== step || entry.fp !== fp) {
+    const full = tokenState(item, timestamp)
+    entry = { step: step, fp: fp, code: full.code, grouped: full.grouped }
+    cache[key] = entry
+  }
+  const remainingMs = periodMs - (timestamp % periodMs)
+  return {
+    code: entry.code,
+    grouped: entry.grouped,
+    remaining: Math.ceil(remainingMs / 1000),
+    progress: Math.round((remainingMs * 100) / periodMs),
+    expiring: remainingMs <= 5000
+  }
+}

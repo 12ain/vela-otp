@@ -57,6 +57,7 @@ export default {
     deleteLabel: '删除',
     pinned: false,
     timer: null,
+    codeCache: null,
     deleteTimer: null,
     deleteArmed: false,
     digits: 6,
@@ -136,7 +137,8 @@ export default {
 
   tick() {
     if (!this.item) return
-    const st = totp.tokenState(this.item, Date.now())
+    if (!this.codeCache) this.codeCache = {}
+    const st = totp.cachedTokenState(this.codeCache, this.item, Date.now())
     this.grouped = st.grouped
     this.remaining = st.remaining
     this.progress = st.progress
@@ -145,19 +147,25 @@ export default {
 
   startTicker() {
     this.stopTicker()
-    this.timer = setInterval(() => {
-      if (!session.isUnlocked()) {
-        this.stopTicker()
-        router.replace({ uri: '/pages/lock' })
-        return
-      }
-      this.tick()
-    }, 200)
+    const schedule = () => {
+      const now = Date.now()
+      this.timer = setTimeout(() => {
+        this.timer = null
+        if (!session.isUnlocked()) {
+          this.stopTicker()
+          router.replace({ uri: '/pages/lock' })
+          return
+        }
+        this.tick()
+        schedule()
+      }, 1000 - (now % 1000) + 15)
+    }
+    schedule()
   },
 
   stopTicker() {
     if (this.timer) {
-      clearInterval(this.timer)
+      clearTimeout(this.timer)
       this.timer = null
     }
   },

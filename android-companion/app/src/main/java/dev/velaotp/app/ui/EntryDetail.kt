@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +55,7 @@ import dev.velaotp.app.otp.Totp
 @Composable
 fun EntryDetailSheet(
     entry: TotpEntry,
-    nowMs: Long,
+    tick: State<Long>,
     onDismiss: () -> Unit,
     onCopy: (TotpEntry, String, Int) -> Unit,
     onEdit: () -> Unit,
@@ -63,6 +64,7 @@ fun EntryDetailSheet(
     onDelete: () -> Unit
 ) {
     var deleteArmed by remember(entry.id) { mutableStateOf(false) }
+    val nowMs = tick.value
     val code = remember(entry.secret, entry.algorithm, entry.digits, entry.period, nowMs / 1000L) {
         Totp.code(entry, nowMs)
     }

@@ -444,6 +444,35 @@ test('pushRecent / pruneRecent', () => {
   eq(state.pruneRecent(['a', 'x', 'b'], [{ id: 'a' }, { id: 'b' }]), ['a', 'b'])
 })
 
+test('cachedTokenState reuses the code within a time step and invalidates on rollover or entry change', () => {
+  const cache = {}
+  const item = { id: 'a', issuer: 'GitHub', account: 'u', secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', algorithm: 'SHA1', digits: 6, period: 30 }
+  const t0 = 30_000
+  const first = totp.cachedTokenState(cache, item, t0)
+  eq(first.code, totp.tokenState(item, t0).code)
+  ok(cache.a && cache.a.step === 1, 'cached at step 1')
+  // 5 seconds later: same step, same cached object, countdown moved
+  const cachedBefore = cache.a
+  const later = totp.cachedTokenState(cache, item, t0 + 5_000)
+  ok(cache.a === cachedBefore, 'cache object reused within the step')
+  eq(later.grouped, first.grouped)
+  eq(later.remaining, 25)
+  eq(later.expiring, false)
+  // next step recomputes
+  const next = totp.cachedTokenState(cache, item, t0 + 30_000)
+  ok(cache.a !== cachedBefore && cache.a.step === 2, 'cache replaced on rollover')
+  eq(next.code, totp.tokenState(item, t0 + 30_000).code)
+  // editing the entry (different secret) invalidates even inside the same step
+  const edited = Object.assign({}, item, { secret: 'JBSWY3DPEHPK3PXP3HI7K4QN6FZ5C2TA' })
+  const changed = totp.cachedTokenState(cache, edited, t0 + 30_000)
+  eq(changed.code, totp.tokenState(edited, t0 + 30_000).code)
+  ok(changed.code !== next.code)
+  // entries are cached independently
+  const multi = {}
+  for (const id of ['x', 'y', 'z']) totp.cachedTokenState(multi, Object.assign({}, item, { id }), t0)
+  eq(Object.keys(multi).sort(), ['x', 'y', 'z'])
+})
+
 console.log('storage layer')
 
 const storageMock = (await load('mock_storage.js')).default

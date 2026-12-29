@@ -113,6 +113,11 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 0.3.0 伴生端：Tab 栏（验证码/手表/设置）、条目面板编辑、`watch`/`synced` 同步状态、单条 merge 推送、应用锁（PBKDF2 120k）。真机验证锁屏/解锁/三页签，`adb` 脚本测试后记得删除 `shared_prefs/velaotp_lock.xml`。
 - 0.4.0（双向）：手表 0.3.0 新增 `velaotp.query`/`delete` 并以 `velaotp.state` 回传；手机 0.4.0 用 `MessageApi.addListener` 接收并渲染独立「手表」视图（对账、冲突、仅手表迁移）。**两端必须成对升级**：旧手表不会回应查询，旧手机忽略 state。Vela 模拟器无 `system.interconnect`，双向链路只能在真机验证：手机「手表」页点「读取手表」应提示「已读取手表 N 条」。
 - 注入演示数据做截图时，**先备份 `shared_prefs/velaotp_entries.xml` 再覆盖，结束后原样还原并校验哈希**；该文件同时存有快照键 `snapshot_at` / `snapshot_items`。
+- 0.3.1 性能修复（实测数据来自 Vela 5 模拟器与真机 `dumpsys gfxinfo`）：
+  - 手表列表空白的根因：`<scroll>` 内 `<div for>` + 条件子节点在 Vela 上不渲染条目，改为 `<list>` + `<list-item for>`（固定 `style="height: {{$item.h}}px"`，分组头 38、卡片 96）。
+  - 手表卡顿的根因：`setInterval(1s)` 每次都全量重算 13 条 TOTP（模拟器单次 `refreshRows` 约 1.7s，线程被占满）。改为 `cachedTokenState` 按时间步缓存 + 完成后再排下一次的 `setTimeout`，详情页从 200ms 改为 1s。
+  - 纯 JS AES 在模拟器上加密 13 条约 170s：MixColumns 改为 GF 乘法查表、ShiftRows 用常量置换，Base64 改数组 join。
+  - 手机端滑动掉帧：把每秒 tick 放入 `State<Long>` 仅叶子（代码/倒计时）读取，卡片改用 `background+border` 无 `Surface`；**debug 构建本身慢**，发布用 `./gradlew assembleRelease`（同签名可覆盖 debug）。实测 6 轮快速滑动：debug 基线 10.98% janky / p90 105ms，优化后 release 0.46% / p90 24ms（release 不可 `run-as`，调试注入数据前需装回 debug 包）。
 - 手表字体缺 `⌫` 字形（显示为方框），键盘用中文「删除」。
 
 ## 两端同源签名（直连推送 / interconnect 必需）

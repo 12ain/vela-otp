@@ -36,6 +36,7 @@ vela-otp/
 | 状态模型 | 每条手机端条目四态：**未处理**（默认，导入后未操作，冷蓝）、**已同步**（薄荷）、**待推送**（编辑或漂移后，琥珀）、**仅本机**（用户在详情页明确选择不同步，灰）。只有明确选「仅本机」才不随同步；详情页只读，编辑必须点「编辑」按钮 |
 | 应用锁 | 设置页可开启启动 PIN（6–12 位数字，PBKDF2-HMAC-SHA256 120k 轮加盐哈希，仅存哈希；离开超过 1 分钟返回需重新解锁） |
 | 手表存储 | 条目库分块写入 `@system.storage`（每块 1500 字符 + 块计数），旧单键库可读并自动迁移；写入失败会显示平台错误码 |
+| 性能 | 手表：TOTP 按时间步缓存（每秒不再重算 HMAC）、不重叠对齐定时器、AES 查表与 Base64 拼接优化、列表用 `<list>/<list-item>`（13 条满列表实测正常渲染）；手机：秒级 tick 只驱动代码/倒计时叶子节点，推荐安装 release APK（实测滑动卡顿帧 10.98% → 0.46%，p90 105ms → 24ms） |
 | 字体大小 | 应用内「标准（1.18，默认）/ 大（1.36）/ 超大（1.5）」三档（Vela 未暴露系统字号 API，见 docs/development.md） |
 | 依赖 | 无运行时第三方依赖；手表端不联网（`fetch` 未申请） |
 
@@ -63,13 +64,13 @@ python3 tools/bw2otpauth.py --help
 cd android-companion && ./gradlew assembleDebug
 ```
 
-## 当前状态（手表端 0.3.0 / 手机端 0.4.0）
+## 当前状态（手表端 0.3.1 / 手机端 0.4.1）
 
 本机已验证：
 
 | 检查 | 结果 |
 |---|---|
-| 手表端算法/协议/存储 `cd watch-app && node test/run.mjs` | 32 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证 + 4 项模拟 storage 分块测试 + query/delete/state 协议 3 项） |
+| 手表端算法/协议/存储 `cd watch-app && node test/run.mjs` | 33 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证 + 4 项模拟 storage 分块测试 + query/delete/state 协议 3 项 + TOTP 时间步缓存 1 项） |
 | 转换工具 `python3 -m unittest discover -s tests` | 16 项通过 |
 | 手表端构建 `npm run build`（aiot-toolkit 2.0.5） | 通过，产出 `dist/dev.velaotp.app.debug.0.1.0.rpk` |
 | 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 45 项单测通过（含 9 项 RFC 6238 TOTP 向量、4 项 PIN 哈希、6 项同步状态、5 项对账、4 项双向协议编解码），产出 Debug APK |
