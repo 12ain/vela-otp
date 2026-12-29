@@ -55,6 +55,20 @@
    （未设置前不允许写入明文）。
 4. 之后每次解锁都在内存解密，退出/切后台即清空内存。
 
+## Android 伴生端模块
+
+| 模块 | 职责 |
+|---|---|
+| `data/OtpAuthParser.kt` | 解析 otpauth URI；默认值与校验规则同 `protocol.js` / `bw2otpauth.py`，id 规则三端一致 |
+| `data/BitwardenImporter.kt` | 未加密导出 JSON、otpauth 文本导入，去重与按 id 合并 |
+| `data/EntryCodec.kt`、`data/EntryStore.kt` | 应用私有 SharedPreferences 中的明文 JSON 存储 |
+| `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
+| `sync/WatchTransport.kt` | 传输接口、`ExportTransport`（剪贴板兜底，始终可用）、`Transports` 反射加载 |
+| `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |
+
+伴生端条目以明文存于手机应用私有目录：手机是既有可信终端（Bitwarden 本体也在此），静态加密的落点在手表端；
+不要把手机端存储当作加密保险箱，也不要备份/共享该应用数据。
+
 ## 关键设计决策
 
 | 决策 | 理由 |

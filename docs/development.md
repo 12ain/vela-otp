@@ -15,7 +15,7 @@
 | 构建 `.rpk` | AIoT-IDE（或 `npm i -g aiot-toolkit` 后使用 `aiot` 命令） |
 | 侧载到手表 | Android 手机 + [AstroBox](https://astrobox.online)（或表盘自定义工具）；手表需先与手机配对 |
 | 转换工具 | Python ≥ 3.9（仅标准库） |
-| Android 构建 | JDK 17、Android SDK Platform 36、Gradle Wrapper（仓库自带） |
+| Android 构建 | JDK 17、Android SDK Platform 37（`compileSdk 37`，`targetSdk 36`）、Gradle Wrapper（仓库自带） |
 
 ## 手表端
 
@@ -63,6 +63,10 @@ python3 -m unittest discover -s tests -v
 cd android-companion
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+- 传输通道：默认只有「导出同步载荷（剪贴板）」；把 `xms-wearable-lib_1.4_release.aar` 放到
+  `android-companion/app/libs/` 后重新构建，`src/xms/java` 会参与编译，界面出现「小米穿戴服务（直连手表）」通道。
+- 构建成功的判据：`app/build/outputs/apk/debug/app-debug.apk` 生成，`app/build/test-results/testDebugUnitTest/` 共 17 项通过。
 
 - 小米穿戴 SDK（`xms-wearable-lib_1.4_release.aar`）**不随仓库分发**，需自行从小米开放平台获取并放到
   `android-companion/app/libs/`。缺失时项目仍可编译，`XmsWatchTransport` 自动降级为「导出同步载荷」模式。

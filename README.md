@@ -56,6 +56,21 @@ python3 tools/bw2otpauth.py --help
 cd android-companion && ./gradlew assembleDebug
 ```
 
+## 当前状态（0.1.0）
+
+本机已验证：
+
+| 检查 | 结果 |
+|---|---|
+| 手表端算法/协议 `cd watch-app && node test/run.mjs` | 22 项通过（RFC 6238 / RFC 4231 / NIST SP 800-38A / Node crypto 交叉验证） |
+| 转换工具 `python3 -m unittest discover -s tests` | 16 项通过 |
+| 手表端构建 `npm run build`（aiot-toolkit 2.0.5） | 通过，产出 `dist/dev.velaotp.app.debug.0.1.0.rpk` |
+| 安卓端 `./gradlew testDebugUnitTest assembleDebug` | 17 项单测通过，产出 Debug APK |
+| 一键检查 | `./scripts/check.sh`（`SKIP_ANDROID=1` 可跳过安卓） |
+
+待在 Redmi Watch 6 真机验证（清单见 [docs/development.md](docs/development.md)）：432×514 布局与冷启动耗时、
+interconnect 包名/签名与消息大小上限、60s 过期锁与 5 次自毁、小米穿戴 SDK 直连（需自行提供 AAR 并登记包名签名）。
+
 ## 文档
 
 - [docs/architecture.md](docs/architecture.md) — 组件划分与数据流
