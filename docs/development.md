@@ -118,7 +118,7 @@ adb -s emulator-5554 shell am start dev.velaotp.app
 - 圆角安全区：432×514 屏幕按表框弧度给 `.page` 增加顶部 ~30–34px、两侧 26–28px 内边距；Vela 下 `width:100%` 子元素会贴合内容宽度，卡片等保持 100% 即可（实测卡左右各留 26px）。
 - 0.5.0 编译变体：`assembleDebug`（可 `run-as` 注入调试数据，Compose 未优化、滚动偏慢）与 `assembleRelease`（同签名可覆盖安装、性能好，但不可 `run-as`）。改数据前先装 debug，验证完再装回 release。
 - 刷机/卸载会清空 `@system.storage`，手表 PIN 与条目库将丢失，需重新建库并推送。
-- 0.3.1 性能修复（实测数据来自 Vela 5 模拟器与真机 `dumpsys gfxinfo`）：
+- 0.4.0：`velaotp.state` 分片（480 字节/帧）解决读取手表超时（interconnect 单条约 1 KB）；手表四页均 `sync.attach`。手机端先 `startListening(onReady)` 注册成功后 `pullWatch` 才发查询（未就绪先排队；按钮显示「连接中…」）。`assembleDebug` 测试主题/恢复代码后记得切回 `assembleRelease` 安装。\n- 0.3.1 性能修复（实测数据来自 Vela 5 模拟器与真机 `dumpsys gfxinfo`）：
   - 手表列表空白的根因：`<scroll>` 内 `<div for>` + 条件子节点在 Vela 上不渲染条目，改为 `<list>` + `<list-item for>`（固定 `style="height: {{$item.h}}px"`，分组头 38、卡片 96）。
   - 手表卡顿的根因：`setInterval(1s)` 每次都全量重算 13 条 TOTP（模拟器单次 `refreshRows` 约 1.7s，线程被占满）。改为 `cachedTokenState` 按时间步缓存 + 完成后再排下一次的 `setTimeout`，详情页从 200ms 改为 1s。
   - 纯 JS AES 在模拟器上加密 13 条约 170s：MixColumns 改为 GF 乘法查表、ShiftRows 用常量置换，Base64 改数组 join。

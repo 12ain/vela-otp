@@ -14,6 +14,7 @@ object WatchProtocol {
     const val TYPE_QUERY = "velaotp.query"
     const val TYPE_DELETE = "velaotp.delete"
     const val TYPE_STATE = "velaotp.state"
+    const val TYPE_STATE_CHUNK = "velaotp.state.chunk"
     const val VERSION = 1
     const val MAX_ITEMS = 200
 
@@ -60,6 +61,53 @@ object WatchProtocol {
             lastSyncAt = meta.optLong("lastSyncAt", 0L),
             lastSyncError = meta.optString("lastSyncError", "")
         )
+    }
+
+    /** One frame of a chunked velaotp.state reply (watch sends these when the full JSON > ~900 bytes). */
+    data class StateChunk(val requestId: String, val index: Int, val total: Int, val data: String)
+
+    fun parseChunk(json: String): StateChunk? {
+        val root = try {
+            JSONObject(json)
+        } catch (_: Exception) {
+            return null
+        }
+        if (root.optString("type", "") != TYPE_STATE_CHUNK) return null
+        if (root.optInt("version", -1) != VERSION) return null
+        val total = root.optInt("total", 0)
+        val index = root.optInt("index", -1)
+        if (total !in 1..512 || index !in 0 until total) return null
+        return StateChunk(
+            requestId = root.optString("requestId", ""),
+            index = index,
+            total = total,
+            data = root.optString("data", "")
+        )
+    }
+
+    /**
+     * Reassembles velaotp.state replies: passes single-frame states straight through and buffers
+     * numbered velaotp.state.chunk frames per requestId until the last one arrives.
+     */
+    class StateAssembler {
+        private val buffers = HashMap<String, Array<String?>>()
+
+        fun accept(json: String): WatchState? {
+            parseState(json)?.let { return it }
+            val chunk = parseChunk(json) ?: return null
+            val key = chunk.requestId
+            val parts = buffers[key]
+            if (parts == null || parts.size != chunk.total) {
+                buffers[key] = arrayOfNulls<String>(chunk.total).also { it[chunk.index] = chunk.data }
+                return null
+            }
+            parts[chunk.index] = chunk.data
+            if (parts.any { it == null }) return null
+            buffers.remove(key)
+            return parseState(parts.joinToString("") { it ?: "" })
+        }
+
+        fun clear() = buffers.clear()
     }
 
     /** Same validation rules as watch protocol.normalizeItem, so both sides fingerprint identically. */

@@ -112,7 +112,7 @@ export function parseMessage(input) {
   }
 }
 
-function utf8ByteLength(text) {
+function stateByteLength(text) {
   let bytes = 0
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i)
@@ -192,4 +192,75 @@ export function buildStateMessage(items, meta, requestId, locked) {
     items: locked === true ? [] : (items || []),
     meta: meta || {}
   }
+}
+
+
+// ---- watch -> phone state reply framing -------------------------------------------------------
+// Xiaomi's watch<->phone interconnect link has a small per-message cap (community protocol notes
+// keep single messages under ~1 KB). A full vault (13 entries ~2.5 KB JSON, more with CJK issuers)
+// therefore failed to leave the watch silently, making phone-initiated "read watch" time out.
+// Small states still go out as a single velaotp.state; larger ones are split into
+// velaotp.state.chunk frames keyed by requestId and reassembled on the phone.
+export const STATE_CHUNK_TYPE = 'velaotp.state.chunk'
+export const STATE_CHUNK_BYTES = 480
+const SINGLE_STATE_MAX_BYTES = 900
+
+function utf8ByteLength(text) {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff) {
+      // surrogate pair
+      n += 4
+      i++
+    } else n += 3
+  }
+  return n
+}
+
+function splitByBytes(text, limit) {
+  const out = []
+  let start = 0
+  let bytes = 0
+  let i = 0
+  while (i < text.length) {
+    const c = text.charCodeAt(i)
+    let step = 1
+    let size = 1
+    if (c >= 0xd800 && c <= 0xdbff) {
+      step = 2
+      size = 4
+    } else if (c < 0x80) size = 1
+    else if (c < 0x800) size = 2
+    else size = 3
+    if (bytes + size > limit && i > start) {
+      out.push(text.slice(start, i))
+      start = i
+      bytes = 0
+    }
+    bytes += size
+    i += step
+  }
+  if (start < text.length) out.push(text.slice(start))
+  return out
+}
+
+export function buildStateMessages(items, meta, requestId, locked) {
+  const state = buildStateMessage(items, meta, requestId, locked)
+  const json = JSON.stringify(state)
+  if (stateByteLength(json) <= SINGLE_STATE_MAX_BYTES) return [json]
+  const parts = splitByBytes(json, STATE_CHUNK_BYTES)
+  const rid = String(requestId || '')
+  return parts.map(function (data, index) {
+    return JSON.stringify({
+      type: STATE_CHUNK_TYPE,
+      version: PROTOCOL_VERSION,
+      requestId: rid,
+      index: index,
+      total: parts.length,
+      data: data
+    })
+  })
 }

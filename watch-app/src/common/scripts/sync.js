@@ -66,30 +66,66 @@ function notify(payload) {
   if (listener) listener(payload || {})
 }
 
-// Sends a message back to the phone app (watch -> phone direction of interconnect).
-function reply(message) {
+// Sends one raw payload to the phone app (watch -> phone direction of interconnect).
+// Some Vela builds do not fire `success`, so a short timeout advances the sequence anyway.
+function sendRaw(text, done) {
   const conn = getConnection()
-  if (!conn || typeof conn.send !== 'function') return false
+  if (!conn || typeof conn.send !== 'function') {
+    if (done) done(false)
+    return
+  }
+  let settled = false
+  const finish = function (ok) {
+    if (settled) return
+    settled = true
+    if (done) done(ok)
+  }
+  const fallback = setTimeout(function () { finish(true) }, 90)
   try {
     conn.send({
-      data: JSON.stringify(message),
-      fail: function () {}
+      data: text,
+      success: function () {
+        clearTimeout(fallback)
+        finish(true)
+      },
+      fail: function () {
+        clearTimeout(fallback)
+        finish(false)
+      }
     })
-    return true
   } catch (error) {
-    return false
+    clearTimeout(fallback)
+    finish(false)
   }
+}
+
+// Sends frames sequentially: a single velaotp.state when small, or numbered chunks when large.
+function replySequence(messages) {
+  let index = 0
+  const next = function () {
+    if (index >= messages.length) return
+    const text = messages[index]
+    index++
+    sendRaw(text, function (ok) {
+      if (!ok) {
+        notify({ error: 'interconnect_error' })
+        return
+      }
+      next()
+    })
+  }
+  next()
 }
 
 // Answers a velaotp.query / velaotp.delete with the vault's current content (velaotp.state).
 // Locked vaults only disclose the flag so the phone can prompt the user to unlock.
 function replyState(requestId, locked) {
   if (locked) {
-    reply(protocol.buildStateMessage([], {}, requestId, true))
+    replySequence(protocol.buildStateMessages([], {}, requestId, true))
     return
   }
   store.loadMeta(function (meta) {
-    reply(protocol.buildStateMessage(session.getItems(), meta, requestId, false))
+    replySequence(protocol.buildStateMessages(session.getItems(), meta, requestId, false))
   })
 }
 

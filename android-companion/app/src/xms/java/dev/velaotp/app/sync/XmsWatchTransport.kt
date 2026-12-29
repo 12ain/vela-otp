@@ -76,9 +76,12 @@ class XmsWatchTransport : WatchTransport {
             }
     }
 
-    override fun startListening(context: Context, onMessage: (String) -> Unit, onError: (String) -> Unit) {
+    override fun startListening(context: Context, onMessage: (String) -> Unit, onError: (String) -> Unit, onReady: () -> Unit) {
         val app = context.applicationContext
-        if (registeredListener != null) return
+        if (registeredListener != null) {
+            onReady()
+            return
+        }
         val nodeApi = Wearable.getNodeApi(app)
         val authApi = Wearable.getAuthApi(app)
 
@@ -95,6 +98,7 @@ class XmsWatchTransport : WatchTransport {
                     .addOnSuccessListener {
                         listeningNodeId = nodeId
                         registeredListener = listener
+                        onReady()
                     }
                     .addOnFailureListener { error ->
                         val message = error.message ?: ""

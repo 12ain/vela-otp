@@ -7,15 +7,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.velaotp.app.data.AppLock
+import dev.velaotp.app.data.ThemeStore
 import dev.velaotp.app.ui.CompanionApp
 import dev.velaotp.app.ui.LockScreen
 import dev.velaotp.app.ui.VelaOtpTheme
+import dev.velaotp.app.ui.VelaPalette
 
 class MainActivity : ComponentActivity() {
     private var onBackground: (() -> Unit)? = null
@@ -33,12 +36,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Restore the saved theme before the first frame so there is no flash of the default theme.
+        VelaPalette.apply(ThemeStore.load(this))
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = if (VelaPalette.isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = if (VelaPalette.isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         setContent {
             VelaOtpTheme {
+                // Keep status/navigation bar icon contrast in sync when the theme is switched in Settings.
+                val dark = VelaPalette.isDark
+                LaunchedEffect(dark) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                        navigationBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    )
+                }
                 val appContext = LocalContext.current.applicationContext
                 val lock = remember { AppLock(appContext) }
                 // Cold start with a PIN configured always lands on the lock screen.

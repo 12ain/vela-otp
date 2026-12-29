@@ -414,6 +414,39 @@ test('buildStateMessage: locked hides items, unlocked echoes requestId and items
   eq(open.items[0].issuer, 'GitHub')
 })
 
+test('buildStateMessages: small state stays one frame, large state is chunked and reassembles', () => {
+  const small = protocol.buildStateMessages([], {}, 'r1', true)
+  eq(small.length, 1)
+  const smallObj = JSON.parse(small[0])
+  eq(smallObj.type, 'velaotp.state')
+  eq(smallObj.locked, true)
+
+  const items = Array.from({ length: 13 }, (_, i) => ({
+    id: 'id' + i,
+    issuer: '服务' + i,
+    account: 'user' + i + '@example.com',
+    secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    algorithm: 'SHA1', digits: 6, period: 30, category: '工作', pinned: i === 0
+  }))
+  const frames = protocol.buildStateMessages(items, { lastSyncAt: 1, lastSyncCount: 13, lastSyncError: '' }, 'req-7', false)
+  ok(frames.length > 1, 'expected chunking, got ' + frames.length)
+  let joined = ''
+  for (let i = 0; i < frames.length; i++) {
+    const f = JSON.parse(frames[i])
+    eq(f.type, 'velaotp.state.chunk')
+    eq(f.requestId, 'req-7')
+    eq(f.index, i)
+    eq(f.total, frames.length)
+    joined += f.data
+    ok(frames[i].length < 900, 'frame too long: ' + frames[i].length)
+  }
+  const state = JSON.parse(joined)
+  eq(state.items.length, 13)
+  eq(state.items[12].issuer, '服务12')
+  eq(state.items[0].pinned, true)
+  eq(state.requestId, 'req-7')
+})
+
 console.log('state')
 
 test('buildSections: pinned, recent, category groups without duplicates', () => {

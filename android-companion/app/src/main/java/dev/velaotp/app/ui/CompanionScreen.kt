@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,7 +58,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -72,6 +78,7 @@ import dev.velaotp.app.data.AppLock
 import dev.velaotp.app.data.BitwardenImporter
 import dev.velaotp.app.data.EntryStore
 import dev.velaotp.app.data.QrPayload
+import dev.velaotp.app.data.ThemeStore
 import dev.velaotp.app.model.EntryFilter
 import dev.velaotp.app.model.SyncState
 import dev.velaotp.app.model.TotpEntry
@@ -89,10 +96,10 @@ import java.util.Date
 import java.util.Locale
 
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-private const val APP_VERSION = "v0.5.0"
+private const val APP_VERSION = "v0.6.0"
 
 enum class CompanionTab(val label: String) {
-    PHONE("手机端"),
+    PHONE("验证码"),
     WATCH("手表"),
     SETTINGS("设置")
 }
@@ -124,6 +131,9 @@ fun CompanionApp(lock: AppLock) {
     var pendingRequestId by remember { mutableStateOf<String?>(null) }
     var pendingSilent by remember { mutableStateOf(false) }
     var listenError by remember { mutableStateOf<String?>(null) }
+    var listeningReady by remember { mutableStateOf(false) }
+    var pendingPullWhenReady by remember { mutableStateOf(false) }
+    val assembler = remember { WatchProtocol.StateAssembler() }
     var refreshTick by remember { mutableStateOf(0) }
 
     // Time lives in a State that only leaf composables read (code cells, countdowns). The root
@@ -154,6 +164,11 @@ fun CompanionApp(lock: AppLock) {
             if (!silent) toast("当前通道仅支持发送，无法读取手表数据；请改用「小米穿戴（直连）」")
             return
         }
+        if (!listeningReady) {
+            pendingPullWhenReady = true
+            if (!silent) toast("正在连接手表通道，请稍候…")
+            return
+        }
         if (pendingRequestId != null) {
             if (!silent) toast("正在与手表通信，请稍候")
             return
@@ -174,15 +189,34 @@ fun CompanionApp(lock: AppLock) {
     // Listen for velaotp.state replies while a receiving transport is selected.
     DisposableEffect(transportId) {
         listenError = null
+        listeningReady = false
+        pendingPullWhenReady = false
+        assembler.clear()
         if (transport.canReceive) {
             transport.startListening(
                 context,
                 onMessage = { text -> mainHandler.post { incoming = text } },
-                onError = { error -> mainHandler.post { listenError = error } }
+                onError = { error ->
+                    mainHandler.post {
+                        listenError = error
+                        listeningReady = false
+                    }
+                },
+                onReady = { mainHandler.post { listeningReady = true } }
             )
         }
         onDispose {
+            listeningReady = false
+            pendingPullWhenReady = false
             if (transport.canReceive) transport.stopListening(context)
+        }
+    }
+
+    // A read requested before the listener finished registering runs as soon as it is ready.
+    LaunchedEffect(listeningReady) {
+        if (listeningReady && pendingPullWhenReady) {
+            pendingPullWhenReady = false
+            pullWatch()
         }
     }
 
@@ -192,7 +226,9 @@ fun CompanionApp(lock: AppLock) {
         delay(8000)
         if (pendingRequestId == requestId) {
             pendingRequestId = null
-            toast("未收到手表响应：请确认手表端已升级到 0.3.0、应用在前台且已解锁")
+            val wasSilent = pendingSilent
+            pendingSilent = false
+            if (!wasSilent) toast("未收到手表响应：请确认手表在附近、端上应用在前台并已解锁（需手表端 0.3.0+）")
         }
     }
 
@@ -200,7 +236,7 @@ fun CompanionApp(lock: AppLock) {
     LaunchedEffect(incoming) {
         val text = incoming ?: return@LaunchedEffect
         incoming = null
-        val state = WatchProtocol.parseState(text) ?: return@LaunchedEffect
+        val state = assembler.accept(text) ?: return@LaunchedEffect
         if (pendingRequestId != null && state.requestId != pendingRequestId) return@LaunchedEffect
         val silent = pendingSilent
         pendingRequestId = null
@@ -229,7 +265,7 @@ fun CompanionApp(lock: AppLock) {
     LaunchedEffect(refreshTick) {
         if (refreshTick == 0) return@LaunchedEffect
         delay(700)
-        if (transport.canReceive && pendingRequestId == null) pullWatch(silent = true)
+        if (transport.canReceive && listeningReady && pendingRequestId == null) pullWatch(silent = true)
     }
 
     /** Sends payload and runs [onDelivered] only when the watch transport confirmed delivery. */
@@ -449,6 +485,7 @@ fun CompanionApp(lock: AppLock) {
                         tick = tick,
                         watchCount = watchCount,
                         canReceive = transport.canReceive,
+                        listeningReady = listeningReady,
                         pulling = pendingRequestId != null,
                         listenError = listenError,
                         transports = transports,
@@ -563,37 +600,105 @@ fun CompanionApp(lock: AppLock) {
 
 @Composable
 private fun TabBar(current: CompanionTab, pendingCount: Int, onSelect: (CompanionTab) -> Unit) {
-    Surface(color = VelaPalette.Ink) {
-        Column {
-            Hairline()
-            Row(modifier = Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Floating dock instead of a flat system-style bar: rounded panel, icon + label per item and
+    // a soft pill behind the active tab.
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 12.dp)) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = VelaPalette.Panel,
+            border = BorderStroke(1.dp, VelaPalette.Hair),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 CompanionTab.values().forEach { item ->
                     val active = item == current
+                    val tint = if (active) VelaPalette.Mint else VelaPalette.TextLo
+                    val pill = if (active) VelaPalette.PanelHi else Color.Transparent
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .clickable { onSelect(item) },
+                            .padding(horizontal = 2.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pill)
+                            .clickable { onSelect(item) }
+                            .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = item.label,
-                                style = body(14, if (active) VelaPalette.Mint else VelaPalette.TextLo, weight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                            )
+                        Box {
+                            TabIcon(tab = item, tint = tint, bg = if (active) VelaPalette.PanelHi else VelaPalette.Panel)
                             if (item == CompanionTab.WATCH && pendingCount > 0) {
-                                Spacer(Modifier.width(5.dp))
-                                Surface(shape = CircleShape, color = VelaPalette.Amber, modifier = Modifier.size(6.dp)) {}
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(VelaPalette.Amber)
+                                )
                             }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Surface(
-                            shape = RoundedCornerShape(2.dp),
-                            color = if (active) VelaPalette.Mint else Color.Transparent,
-                            modifier = Modifier.width(16.dp).height(2.dp)
-                        ) {}
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            item.label,
+                            style = body(11, tint, weight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                        )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Hand-drawn line icons (no icon dependency): otp card, wrist watch, sliders. */
+@Composable
+private fun TabIcon(tab: CompanionTab, tint: Color, bg: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val thin = 1.8.dp.toPx()
+        val stroke = Stroke(width = thin, cap = StrokeCap.Round)
+        when (tab) {
+            CompanionTab.PHONE -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.14f, h * 0.12f),
+                    size = Size(w * 0.72f, h * 0.76f),
+                    cornerRadius = CornerRadius(w * 0.16f),
+                    style = stroke
+                )
+                listOf(0.35f to 0.36f, 0.57f to 0.36f, 0.35f to 0.56f, 0.57f to 0.56f).forEach { (x, y) ->
+                    drawCircle(color = tint, radius = w * 0.055f, center = Offset(w * x, h * y))
+                }
+                drawLine(tint, Offset(w * 0.36f, h * 0.77f), Offset(w * 0.64f, h * 0.77f), thin, StrokeCap.Round)
+            }
+            CompanionTab.WATCH -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.26f, h * 0.26f),
+                    size = Size(w * 0.48f, h * 0.48f),
+                    cornerRadius = CornerRadius(w * 0.12f),
+                    style = stroke
+                )
+                val strap = 2.2.dp.toPx()
+                drawLine(tint, Offset(w * 0.38f, h * 0.26f), Offset(w * 0.38f, h * 0.1f), strap, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.62f, h * 0.26f), Offset(w * 0.62f, h * 0.1f), strap, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.38f, h * 0.74f), Offset(w * 0.38f, h * 0.9f), strap, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.62f, h * 0.74f), Offset(w * 0.62f, h * 0.9f), strap, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.37f), thin, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.61f, h * 0.56f), thin, StrokeCap.Round)
+            }
+            CompanionTab.SETTINGS -> {
+                val ys = listOf(0.24f, 0.5f, 0.76f)
+                val knobs = listOf(0.34f, 0.66f, 0.44f)
+                for (i in ys.indices) {
+                    val y = h * ys[i]
+                    drawLine(tint, Offset(w * 0.12f, y), Offset(w * 0.88f, y), thin, StrokeCap.Round)
+                    val center = Offset(w * knobs[i], y)
+                    drawCircle(color = bg, radius = w * 0.11f, center = center)
+                    drawCircle(color = tint, radius = w * 0.095f, center = center, style = Stroke(1.8.dp.toPx()))
                 }
             }
         }
@@ -640,7 +745,7 @@ private fun PhoneTab(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("手机端", style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
+                    Text("验证码", style = TextStyle(fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = VelaPalette.TextHi))
                     Spacer(Modifier.width(10.dp))
                     Text(entries.size.toString(), style = mono(15, VelaPalette.TextLo), modifier = Modifier.padding(bottom = 4.dp))
                 }
@@ -707,7 +812,7 @@ private fun PhoneTab(
                             "试试修改搜索词，或清除筛选条件。",
                             style = body(13, VelaPalette.TextLo),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable {
                                     query = ""
                                     statusFilter = null
@@ -729,7 +834,7 @@ private fun PhoneTab(
 
 @Composable
 private fun SearchField(value: String, onChange: (String) -> Unit) {
-    Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(10.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -755,7 +860,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
                     "清除",
                     style = body(13, VelaPalette.Mint),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { onChange("") }
                         .padding(horizontal = 6.dp, vertical = 8.dp)
                 )
@@ -767,10 +872,10 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
 @Composable
 private fun FilterChip(label: String, count: Int, active: Boolean, activeColor: Color, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
         border = BorderStroke(1.dp, if (active) activeColor.copy(alpha = 0.7f) else VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
+        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = body(13, if (active) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (active) FontWeight.SemiBold else FontWeight.Normal))
@@ -783,10 +888,10 @@ private fun FilterChip(label: String, count: Int, active: Boolean, activeColor: 
 @Composable
 private fun CategoryChip(label: String, active: Boolean, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (active) VelaPalette.PanelHi else VelaPalette.Panel,
         border = BorderStroke(1.dp, if (active) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
     ) {
         Text(
             label,
@@ -799,9 +904,9 @@ private fun CategoryChip(label: String, active: Boolean, onClick: () -> Unit) {
 @Composable
 private fun AddPill(onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = VelaPalette.Mint,
-        modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("＋ 新增", style = body(14, VelaPalette.MintInk, weight = FontWeight.SemiBold))
@@ -812,10 +917,10 @@ private fun AddPill(onClick: () -> Unit) {
 @Composable
 private fun ImportPill(onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = VelaPalette.Panel,
         border = BorderStroke(1.dp, VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("导入", style = body(14, VelaPalette.Mint, weight = FontWeight.SemiBold))
@@ -826,7 +931,7 @@ private fun ImportPill(onClick: () -> Unit) {
 @Composable
 private fun SummaryChip(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = RoundedCornerShape(3.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
+        Surface(shape = RoundedCornerShape(2.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
         Spacer(Modifier.width(5.dp))
         Text(label, style = body(12, color))
     }
@@ -839,9 +944,9 @@ private fun EntryCard(entry: TotpEntry, tick: State<Long>, onClick: () -> Unit) 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(VelaPalette.Panel, RoundedCornerShape(18.dp))
-            .border(1.dp, VelaPalette.Hair, RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp))
+            .background(VelaPalette.Panel, RoundedCornerShape(14.dp))
+            .border(1.dp, VelaPalette.Hair, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -940,7 +1045,7 @@ private fun CardStatus(state: SyncState) {
         SyncState.LOCAL_ONLY -> "仅本机" to VelaPalette.TextLo
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = RoundedCornerShape(3.dp), color = color, modifier = Modifier.width(5.dp).height(5.dp)) {}
+        Surface(shape = RoundedCornerShape(2.dp), color = color, modifier = Modifier.width(5.dp).height(5.dp)) {}
         Spacer(Modifier.width(5.dp))
         Text(label, style = body(12, color, weight = FontWeight.Medium))
     }
@@ -977,7 +1082,7 @@ private fun EmptyState(
 private fun ImportDialog(onDismiss: () -> Unit, onFile: () -> Unit, onClipboard: () -> Unit, onScan: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(16.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 26.dp)
@@ -997,7 +1102,7 @@ private fun ImportDialog(onDismiss: () -> Unit, onFile: () -> Unit, onClipboard:
                     style = body(14, VelaPalette.TextMid),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onDismiss)
                         .padding(horizontal = 20.dp, vertical = 10.dp)
                 )
@@ -1031,6 +1136,7 @@ private fun WatchTab(
     tick: State<Long>,
     watchCount: Int,
     canReceive: Boolean,
+    listeningReady: Boolean,
     pulling: Boolean,
     listenError: String?,
     transports: List<WatchTransport>,
@@ -1060,7 +1166,7 @@ private fun WatchTab(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp)
     ) {
-        item { TabHeader(title = "手表", subtitle = "Redmi Watch 6 · 手表视图（独立于手机端数据）") }
+        item { TabHeader(title = "手表", subtitle = "Redmi Watch 6 · 手表视图（独立于本机数据）") }
 
         item {
             Spacer(Modifier.height(14.dp))
@@ -1069,14 +1175,19 @@ private fun WatchTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val pullable = canReceive && listeningReady && !pulling
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (canReceive && !pulling) VelaPalette.Mint else VelaPalette.PanelHi,
-                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = canReceive && !pulling) { onPull() }
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (pullable) VelaPalette.Mint else VelaPalette.PanelHi,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = pullable) { onPull() }
                 ) {
                     Text(
-                        text = if (pulling) "读取中…" else "读取手表",
-                        style = body(14, if (canReceive && !pulling) VelaPalette.MintInk else VelaPalette.TextLo, weight = FontWeight.SemiBold),
+                        text = when {
+                            pulling -> "读取中…"
+                            canReceive && !listeningReady -> "连接中…"
+                            else -> "读取手表"
+                        },
+                        style = body(14, if (pullable) VelaPalette.MintInk else VelaPalette.TextLo, weight = FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                     )
                 }
@@ -1105,12 +1216,12 @@ private fun WatchTab(
         if (snapshot == null) {
             item {
                 Spacer(Modifier.height(16.dp))
-                Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Text("还没有读取过手表", style = body(16, VelaPalette.TextHi, weight = FontWeight.SemiBold))
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "点「读取手表」会通过小米穿戴直连向手表发送 velaotp.query，手表回传当前条目后在此独立展示；不会改动手机端列表。",
+                            "点「读取手表」会通过小米穿戴直连向手表发送 velaotp.query，手表回传当前条目后在此独立展示；不会改动本机列表。",
                             style = body(13, VelaPalette.TextMid, lineHeight = 19)
                         )
                     }
@@ -1119,7 +1230,7 @@ private fun WatchTab(
         } else {
             item {
                 Spacer(Modifier.height(16.dp))
-                Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         StatColumn(snapshot.items.size, "手表上", VelaPalette.Mint)
                         StatColumn(conflicts.size, "冲突", if (conflicts.size > 0) VelaPalette.Amber else VelaPalette.TextLo)
@@ -1132,7 +1243,7 @@ private fun WatchTab(
                 item {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "有 ${localOnlyOnWatch.size} 条在手机端已设为「仅本机」，但手表上仍有副本；下次「推送全部」会把它们从手表移除。",
+                        "有 ${localOnlyOnWatch.size} 条在本机已设为「仅本机」，但手表上仍有副本；下次「推送全部」会把它们从手表移除。",
                         style = body(12, VelaPalette.TextLo, lineHeight = 18)
                     )
                 }
@@ -1191,7 +1302,7 @@ private fun WatchTab(
             PushAllButton(enabled = watchCount > 0, count = watchCount, onClick = onPushAll)
             Spacer(Modifier.height(8.dp))
             Text(
-                "推送全部（replace）把手机端所有标记为「同步到手表」的条目整体覆盖到手表，包括未处理和待推送的条目。",
+                "推送全部（replace）把本机所有标记为「同步到手表」的条目整体覆盖到手表，包括未处理和待推送的条目。",
                 style = body(12, VelaPalette.TextLo, lineHeight = 18)
             )
         }
@@ -1208,13 +1319,13 @@ private fun WatchTab(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("清空手表上的条目", style = body(14, VelaPalette.Coral, weight = FontWeight.Medium))
                     Spacer(Modifier.height(2.dp))
-                    Text("保留手表的 PIN 与设置，不删除手机端列表", style = body(12, VelaPalette.TextLo, lineHeight = 17))
+                    Text("保留手表的 PIN 与设置，不删除本机列表", style = body(12, VelaPalette.TextLo, lineHeight = 17))
                 }
                 Text(
                     text = "清空",
                     style = body(14, VelaPalette.Coral, weight = FontWeight.SemiBold),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { confirmClear = true }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
@@ -1229,7 +1340,7 @@ private fun WatchTab(
             titleContentColor = VelaPalette.TextHi,
             textContentColor = VelaPalette.TextMid,
             title = { Text("清空手表上的条目？", style = body(17, VelaPalette.TextHi, weight = FontWeight.SemiBold)) },
-            text = { Text("手表上的验证码会全部删除，PIN 与设置保留。手机端列表不受影响。", style = body(14, VelaPalette.TextMid, lineHeight = 21)) },
+            text = { Text("手表上的验证码会全部删除，PIN 与设置保留。本机列表不受影响。", style = body(14, VelaPalette.TextMid, lineHeight = 21)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -1254,7 +1365,7 @@ private fun ConflictCard(
     val phone = conflict.phone
     val watch = conflict.watch
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = VelaPalette.Panel,
         border = BorderStroke(1.dp, VelaPalette.Amber.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
@@ -1301,7 +1412,7 @@ private fun ConflictCard(
                 Text(
                     "从手表移除",
                     style = body(12, VelaPalette.Coral),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRemoveFromWatch).padding(horizontal = 8.dp, vertical = 8.dp)
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onRemoveFromWatch).padding(horizontal = 8.dp, vertical = 8.dp)
                 )
             }
         }
@@ -1312,7 +1423,7 @@ private fun ConflictCard(
 private fun WatchOnlyCard(item: TotpEntry, tick: State<Long>, onMigrate: () -> Unit, onRemove: () -> Unit) {
     val nowMs = tick.value
     val code = remember(item.secret, item.algorithm, item.digits, item.period, nowMs / 1000L) { Totp.code(item, nowMs) }
-    Surface(shape = RoundedCornerShape(16.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Sky.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(12.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Sky.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -1338,7 +1449,7 @@ private fun WatchOnlyCard(item: TotpEntry, tick: State<Long>, onMigrate: () -> U
                 Text(
                     "从手表删除",
                     style = body(12, VelaPalette.Coral),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRemove).padding(horizontal = 8.dp, vertical = 8.dp)
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onRemove).padding(horizontal = 8.dp, vertical = 8.dp)
                 )
             }
         }
@@ -1359,7 +1470,7 @@ private fun ConsistentRow(item: TotpEntry, tick: State<Long>) {
         Text(Totp.group(code), style = mono(18, VelaPalette.TextHi, weight = FontWeight.Medium))
         Spacer(Modifier.width(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(3.dp), color = VelaPalette.Mint, modifier = Modifier.width(5.dp).height(5.dp)) {}
+            Surface(shape = RoundedCornerShape(2.dp), color = VelaPalette.Mint, modifier = Modifier.width(5.dp).height(5.dp)) {}
             Spacer(Modifier.width(4.dp))
             Text("一致", style = body(11, VelaPalette.Mint))
         }
@@ -1369,10 +1480,10 @@ private fun ConsistentRow(item: TotpEntry, tick: State<Long>) {
 @Composable
 private fun SmallAction(label: String, emphasized: Boolean, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         color = if (emphasized) VelaPalette.Mint else VelaPalette.PanelHi,
         border = if (emphasized) null else BorderStroke(1.dp, VelaPalette.Hair),
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
     ) {
         Text(
             label,
@@ -1388,7 +1499,7 @@ private fun StatColumn(value: Int, label: String, color: Color) {
         Text(value.toString(), style = mono(26, VelaPalette.TextHi, weight = FontWeight.Bold))
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(3.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
+            Surface(shape = RoundedCornerShape(2.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
             Spacer(Modifier.width(5.dp))
             Text(label, style = body(12, VelaPalette.TextLo))
         }
@@ -1399,7 +1510,7 @@ private fun StatColumn(value: Int, label: String, color: Color) {
 private fun TransportList(transports: List<WatchTransport>, selectedId: String, onSelect: (String) -> Unit) {
     val only = transports.singleOrNull()
     if (only != null) {
-        Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+        Surface(shape = RoundedCornerShape(10.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(shape = CircleShape, color = VelaPalette.Mint, modifier = Modifier.size(7.dp)) {}
                 Spacer(Modifier.width(10.dp))
@@ -1412,10 +1523,10 @@ private fun TransportList(transports: List<WatchTransport>, selectedId: String, 
         transports.forEach { item ->
             val selected = item.id == selectedId
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = if (selected) VelaPalette.PanelHi else VelaPalette.Panel,
                 border = BorderStroke(1.dp, if (selected) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onSelect(item.id) }
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onSelect(item.id) }
             ) {
                 Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = if (selected) VelaPalette.Mint else VelaPalette.Hair, modifier = Modifier.size(7.dp)) {}
@@ -1438,7 +1549,7 @@ private fun PushAllButton(enabled: Boolean, count: Int, onClick: () -> Unit) {
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 20.dp),
         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
         colors = ButtonDefaults.buttonColors(
@@ -1477,6 +1588,23 @@ private fun SettingsTab(lock: AppLock, entryCount: Int, onClearLocal: () -> Unit
 
         item {
             Spacer(Modifier.height(20.dp))
+            SectionLabel("主题")
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Themes.all.forEach { spec ->
+                    ThemeCard(spec = spec, selected = VelaPalette.currentId == spec.id) {
+                        ThemeStore.save(context, spec.id)
+                        VelaPalette.apply(spec)
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(20.dp))
             SectionLabel("应用锁")
             Spacer(Modifier.height(8.dp))
             SettingsCard {
@@ -1506,14 +1634,21 @@ private fun SettingsTab(lock: AppLock, entryCount: Int, onClearLocal: () -> Unit
                         modifier = Modifier.fillMaxWidth().clickable { pinDialog = PinMode.CHANGE }.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("修改 PIN", style = body(15, VelaPalette.TextHi), modifier = Modifier.weight(1f))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("修改 PIN", style = body(15, VelaPalette.TextHi))
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                if (lock.hasRecovery()) "会重新生成恢复代码" else "更换 PIN 时生成恢复代码",
+                                style = body(12, VelaPalette.TextLo)
+                            )
+                        }
                         Text("›", style = body(18, VelaPalette.TextLo))
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "PIN 用于界面解锁：只保存加盐 PBKDF2 哈希；条目本身仍保存在应用私有目录中，不随 PIN 加密。",
+                "PIN 用于界面解锁：只保存加盐 PBKDF2 哈希；条目本身仍保存在应用私有目录中，不随 PIN 加密。忘记 PIN 时可在锁屏页用设置时显示的恢复代码重置。",
                 style = body(12, VelaPalette.TextLo, lineHeight = 18)
             )
         }
@@ -1591,8 +1726,53 @@ private fun SettingsTab(lock: AppLock, entryCount: Int, onClearLocal: () -> Unit
 }
 
 @Composable
+private fun ThemeCard(spec: ThemeSpec, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(76.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) VelaPalette.PanelHi else VelaPalette.Panel)
+            .border(1.dp, if (selected) VelaPalette.Mint else VelaPalette.Hair, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(spec.ink)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 8.dp)
+                    .width(24.dp)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(spec.mint)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(spec.panel)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            spec.label,
+            style = body(12, if (selected) VelaPalette.TextHi else VelaPalette.TextMid, weight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        )
+    }
+}
+
+@Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(14.dp), color = VelaPalette.Panel, border = BorderStroke(1.dp, VelaPalette.Hair), modifier = Modifier.fillMaxWidth()) {
         Column { content() }
     }
 }
@@ -1630,7 +1810,7 @@ private fun SecondaryButton(label: String, modifier: Modifier = Modifier, onClic
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 12.dp),
         border = BorderStroke(1.dp, VelaPalette.Hair),
         colors = ButtonDefaults.outlinedButtonColors(containerColor = VelaPalette.Panel, contentColor = VelaPalette.TextHi)

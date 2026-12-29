@@ -47,4 +47,35 @@ class PinCryptoTest {
         assertEquals(null, PinCrypto.decode("%%% not base64 %%%"))
         assertFalse(PinCrypto.constantTimeEquals(byteArrayOf(1, 2), byteArrayOf(1, 2, 3)))
     }
+
+    @Test
+    fun recoveryCodeHasExpectedShapeAndIsNormalized() {
+        val code = PinCrypto.generateRecoveryCode()
+        // XXXX-XXXX-XXXX
+        assertEquals(14, code.length)
+        assertTrue(PinCrypto.isValidRecovery(code))
+        assertTrue(PinCrypto.isValidRecovery(code.lowercase().replace("-", " ")))
+        assertTrue(PinCrypto.isValidRecovery(code.replace("-", "")))
+        assertEquals(12, PinCrypto.normalizeRecovery(code).length)
+        assertFalse(PinCrypto.isValidRecovery("ABC"))
+        // no look-alike characters in the alphabet
+        val normalized = PinCrypto.normalizeRecovery(code)
+        for (bad in listOf('0', '1', 'I', 'L', 'O')) assertFalse(normalized.contains(bad))
+        // two generated codes differ with overwhelming probability
+        assertFalse(PinCrypto.normalizeRecovery(PinCrypto.generateRecoveryCode()) == normalized &&
+            PinCrypto.normalizeRecovery(PinCrypto.generateRecoveryCode()) == normalized)
+    }
+
+    @Test
+    fun recoveryCodeHashesLikePin() {
+        val code = PinCrypto.generateRecoveryCode()
+        val salt = ByteArray(16) { 7 }
+        val a = PinCrypto.hash(PinCrypto.normalizeRecovery(code), salt, 1000)
+        val b = PinCrypto.hash(PinCrypto.normalizeRecovery(code.lowercase().replace("-", " ")), salt, 1000)
+        assertTrue(PinCrypto.constantTimeEquals(a, b))
+        val other = PinCrypto.generateRecoveryCode()
+        if (PinCrypto.normalizeRecovery(other) != PinCrypto.normalizeRecovery(code)) {
+            assertFalse(PinCrypto.constantTimeEquals(a, PinCrypto.hash(PinCrypto.normalizeRecovery(other), salt, 1000)))
+        }
+    }
 }

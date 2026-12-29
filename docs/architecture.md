@@ -70,12 +70,12 @@
 | `data/QrPayload.kt` | ZXing 本地解码二维码亮度平面 → otpauth URI → 新条目（watch=true、synced=""，未处理） |
 | `ui/QrScanner.kt` | 全屏扫码：CameraX Preview + ImageAnalysis（Y 平面按旋转角校正后解码），运行时申请 CAMERA |
 | `otp/Totp.kt` | 本机 TOTP：Base32 解码 + `javax.crypto` HMAC-SHA1/256/512（动态截断、6/8 位、任意周期），与手表端 `totp.js` 同一套 RFC 6238 向量 |
-| `data/AppLock.kt` | 应用锁：`PinCrypto`（PBKDF2-HMAC-SHA256 120k 轮、随机 16 字节盐、常量时间比较，纯 JVM 可单测）+ SharedPreferences 哈希存储 |
+| `data/AppLock.kt` | 应用锁：`PinCrypto`（PBKDF2-HMAC-SHA256 120k 轮、随机 16 字节盐、常量时间比较，纯 JVM 可单测）+ SharedPreferences 哈希存储；恢复代码（12 位无歧义字符，仅存归一化后 PBKDF2 哈希，`setPin` 时生成并返回一次） |\n| `data/ThemeStore.kt` + `ui/Theme.kt` | 4 套 `ThemeSpec`（暗夜/浅色/深海/森林）；`VelaPalette` 用 Compose State 支持运行时切换；`enableEdgeToEdge` 随深浅色更新系统栏图标 |
 | `ui/CompanionScreen.kt` | 三个 Tab（验证码 / 手表 / 设置）、卡片列表与实时倒计时、推送状态机（全部 replace / 单条 merge / 清空） |
 | `ui/EntrySheet.kt` | 条目面板：实时预览、编辑全部字段、同步开关、单条推送、删除 |
 | `ui/Pin.kt` | 应用锁全屏门禁 `LockScreen` 与设置页 `PinDialog`（设置 / 修改 / 关闭） |
 | `sync/SyncPayload.kt` | 协议 v1 编码（纯 Kotlin，无 Android 依赖，可 JVM 单测） |
-| `sync/WatchProtocol.kt` | 双向协议：`velaotp.query` / `velaotp.delete` 编码，`velaotp.state` 解析（手表条目规范化后与手机同规则计算指纹） |
+| `sync/WatchProtocol.kt` | 双向协议：`velaotp.query` / `velaotp.delete` 编码，`velaotp.state` 解析（手表条目规范化后与手机同规则计算指纹），`velaotp.state.chunk` 分片重组（`StateAssembler`） |
 | `sync/Reconcile.kt` | 读取手表后的对账（纯函数）：一致→已同步、同 id 不同内容→冲突、仅手表→可迁移、已推送但手表缺失→STALE→待推送、仅本机但手表仍有副本→提示 |
 | `sync/WatchTransport.kt` | 传输接口、`ExportTransport`（剪贴板兜底，始终可用）、`Transports` 反射加载 |
 | `sync/XmsWatchTransport.kt`（`src/xms`） | 小米穿戴 SDK 直连：`sendMessage` 发送 + `MessageApi.addListener` 接收手表回传（`velaotp.state`）；仅当 `app/libs/xms-wearable-lib_1.4_release.aar` 存在时参与编译 |

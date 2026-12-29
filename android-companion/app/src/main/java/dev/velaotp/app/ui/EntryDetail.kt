@@ -73,7 +73,7 @@ fun EntryDetailSheet(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(18.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).imePadding()
@@ -98,7 +98,7 @@ fun EntryDetailSheet(
                         text = "关闭",
                         style = body(14, VelaPalette.TextMid),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
@@ -171,7 +171,7 @@ fun EntryDetailSheet(
                     Button(
                         onClick = onPush,
                         enabled = entry.watch,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -191,7 +191,7 @@ fun EntryDetailSheet(
                     text = if (deleteArmed) "再点一次确认删除" else "删除条目",
                     style = body(13, VelaPalette.Coral, weight = if (deleteArmed) FontWeight.SemiBold else FontWeight.Normal),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { if (deleteArmed) onDelete() else deleteArmed = true }
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 )
@@ -203,14 +203,14 @@ fun EntryDetailSheet(
 @Composable
 private fun SyncChoice(label: String, active: Boolean, activeColor: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         color = if (active) activeColor.copy(alpha = 0.16f) else VelaPalette.Ink,
         border = BorderStroke(1.dp, if (active) activeColor else VelaPalette.Hair),
-        modifier = modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+        modifier = modifier.height(44.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (active) {
-                Surface(shape = RoundedCornerShape(3.dp), color = activeColor, modifier = Modifier.width(6.dp).height(6.dp)) {}
+                Surface(shape = RoundedCornerShape(2.dp), color = activeColor, modifier = Modifier.width(6.dp).height(6.dp)) {}
                 Spacer(Modifier.width(6.dp))
             }
             Text(
@@ -291,7 +291,7 @@ fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntr
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(18.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).imePadding()
@@ -340,7 +340,7 @@ fun EntryEditorDialog(entry: TotpEntry, onDismiss: () -> Unit, onSave: (TotpEntr
                             val updated = build() ?: return@Button
                             onSave(updated)
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = VelaPalette.Mint, contentColor = VelaPalette.MintInk),
@@ -363,7 +363,7 @@ fun StatusLine(state: SyncState, modifier: Modifier = Modifier) {
         SyncState.LOCAL_ONLY -> "仅本机" to VelaPalette.TextLo
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Surface(shape = RoundedCornerShape(4.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
+        Surface(shape = RoundedCornerShape(3.dp), color = color, modifier = Modifier.width(6.dp).height(6.dp)) {}
         Spacer(Modifier.width(6.dp))
         Text(label, style = body(12, color, weight = FontWeight.Medium))
     }
@@ -383,7 +383,7 @@ private fun SheetField(
         onValueChange = onChange,
         label = { Text(label, style = body(12, VelaPalette.TextLo)) },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         textStyle = TextStyle(
             fontSize = 15.sp,
             color = VelaPalette.TextHi,
@@ -412,13 +412,13 @@ private fun Segmented(options: List<String>, selected: String, onSelect: (String
         options.forEach { option ->
             val active = option == selected
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = if (active) VelaPalette.PanelHi else VelaPalette.Ink,
                 border = BorderStroke(1.dp, if (active) VelaPalette.Mint.copy(alpha = 0.6f) else VelaPalette.Hair),
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable { onSelect(option) }
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -438,7 +438,7 @@ private fun Segmented(options: List<String>, selected: String, onSelect: (String
 private fun SheetSecondaryButton(label: String, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, VelaPalette.Hair),
         contentPadding = PaddingValues(horizontal = 14.dp),
         colors = ButtonDefaults.outlinedButtonColors(containerColor = VelaPalette.PanelHi, contentColor = VelaPalette.TextHi),

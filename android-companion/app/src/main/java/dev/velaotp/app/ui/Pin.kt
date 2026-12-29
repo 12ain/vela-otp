@@ -1,11 +1,14 @@
 package dev.velaotp.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,8 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -75,13 +82,13 @@ private fun PinKeypad(
                     val isDelete = label == "删除"
                     val enabled = !isConfirm || confirmEnabled
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isConfirm) (if (confirmEnabled) VelaPalette.Mint else VelaPalette.PanelHi) else VelaPalette.Panel,
                         border = if (isConfirm) null else BorderStroke(1.dp, VelaPalette.Hair),
                         modifier = Modifier
                             .weight(1f)
-                            .height(58.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .then(
                                 if (enabled) Modifier.clickable {
                                     when {
@@ -109,11 +116,189 @@ private fun PinKeypad(
     }
 }
 
+/** Modal that resets the lock with a recovery code, then shows a fresh recovery code. */
+@Composable
+private fun RecoveryDialog(lock: AppLock, onDismiss: () -> Unit, onReset: () -> Unit) {
+    val context = LocalContext.current
+    var step by remember { mutableStateOf("code") }
+    var codeInput by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var firstPin by remember { mutableStateOf("") }
+    var newRecovery by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+
+    fun submitCode() {
+        if (lock.verifyRecovery(codeInput)) {
+            error = ""
+            codeInput = ""
+            pin = ""
+            step = "new"
+        } else {
+            error = "恢复代码不正确"
+            codeInput = ""
+        }
+    }
+
+    fun submitPin() {
+        if (step == "new") {
+            if (!PinCrypto.isValidPin(pin)) {
+                error = "新 PIN 需为 6–12 位数字"
+                return
+            }
+            firstPin = pin
+            pin = ""
+            error = ""
+            step = "confirm"
+            return
+        }
+        if (pin != firstPin) {
+            error = "两次输入不一致，请重新输入"
+            pin = ""
+            firstPin = ""
+            step = "new"
+            return
+        }
+        newRecovery = lock.setPin(pin)
+        error = ""
+        step = "shown"
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = VelaPalette.Panel,
+            border = BorderStroke(1.dp, VelaPalette.Hair),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp)
+        ) {
+            Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                when (step) {
+                    "code" -> {
+                        Text("使用恢复代码", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "输入设置 PIN 时保存的 12 位恢复代码，可重置 PIN。",
+                            style = body(13, VelaPalette.TextMid, lineHeight = 19),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(VelaPalette.Ink)
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            if (codeInput.isEmpty()) {
+                                Text("XXXX-XXXX-XXXX", style = mono(17, VelaPalette.TextLo))
+                            }
+                            BasicTextField(
+                                value = codeInput,
+                                onValueChange = { codeInput = it.uppercase().take(16) },
+                                singleLine = true,
+                                cursorBrush = SolidColor(VelaPalette.Mint),
+                                textStyle = mono(17, VelaPalette.TextHi, weight = FontWeight.SemiBold),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(error.ifEmpty { " " }, style = body(12, VelaPalette.Coral), modifier = Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            DialogAction("取消", Modifier.weight(1f), onClick = onDismiss)
+                            DialogAction("验证", Modifier.weight(1f), enabled = PinCrypto.isValidRecovery(codeInput), onClick = { submitCode() })
+                        }
+                    }
+                    "new", "confirm" -> {
+                        Text(if (step == "new") "设置新 PIN" else "再次输入新 PIN", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(6.dp))
+                        Text("6–12 位数字。重置后会生成新的恢复代码。", style = body(13, VelaPalette.TextMid))
+                        Spacer(Modifier.height(16.dp))
+                        PinDots(pin.length, if (step == "confirm") firstPin.length else pin.length.coerceAtLeast(6), error.isNotEmpty())
+                        Spacer(Modifier.height(8.dp))
+                        Text(error.ifEmpty { " " }, style = body(12, VelaPalette.Coral), modifier = Modifier.height(18.dp))
+                        PinKeypad(
+                            onDigit = { ch ->
+                                if (pin.length < PinCrypto.MAX_LEN) {
+                                    error = ""
+                                    pin += ch
+                                    if (step == "confirm" && pin.length == firstPin.length) submitPin()
+                                }
+                            },
+                            onDelete = {
+                                if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                error = ""
+                            },
+                            onConfirm = { if (pin.length >= PinCrypto.MIN_LEN) submitPin() },
+                            confirmEnabled = pin.length >= PinCrypto.MIN_LEN
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "取消",
+                            style = body(14, VelaPalette.TextMid),
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onDismiss).padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    else -> {
+                        Text("新的恢复代码", style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "请立即保存。忘记 PIN 时凭此代码重置，仅显示这一次。",
+                            style = body(13, VelaPalette.TextMid, lineHeight = 19),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            newRecovery,
+                            style = mono(21, VelaPalette.Mint, weight = FontWeight.SemiBold),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(VelaPalette.Ink)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "复制到剪贴板",
+                            style = body(13, VelaPalette.Mint),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("recovery code", newRecovery))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DialogAction("我已保存，解锁", Modifier.fillMaxWidth(), onClick = onReset)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogAction(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) VelaPalette.Mint else VelaPalette.PanelHi,
+        modifier = modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(label, style = body(15, if (enabled) VelaPalette.MintInk else VelaPalette.TextLo, weight = FontWeight.SemiBold))
+        }
+    }
+}
+
 /** Full-screen gate shown before the companion UI when the app lock is enabled. */
 @Composable
 fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var recoveryOpen by remember { mutableStateOf(false) }
     val pinLen = remember { lock.pinLength() }
 
     fun submit(value: String) {
@@ -123,6 +308,17 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
             error = "PIN 不正确，请重试"
             pin = ""
         }
+    }
+
+    if (recoveryOpen) {
+        RecoveryDialog(
+            lock = lock,
+            onDismiss = { recoveryOpen = false },
+            onReset = {
+                recoveryOpen = false
+                onUnlocked()
+            }
+        )
     }
 
     Surface(color = VelaPalette.Ink, modifier = Modifier.fillMaxSize()) {
@@ -166,6 +362,17 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
                 onConfirm = { if (pin.length >= PinCrypto.MIN_LEN) submit(pin) },
                 confirmEnabled = pin.length >= PinCrypto.MIN_LEN
             )
+            Spacer(Modifier.height(8.dp))
+            if (lock.hasRecovery()) {
+                Text(
+                    "忘记 PIN？",
+                    style = body(13, VelaPalette.TextMid),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { recoveryOpen = true }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.height(12.dp))
         }
@@ -174,25 +381,31 @@ fun LockScreen(lock: AppLock, onUnlocked: () -> Unit) {
 
 /**
  * PIN dialog used by the settings tab: create, change (verify old first) or disable (verify first).
- * Mutates [lock] on success and then calls [onDone]; [onDismiss] leaves the lock untouched.
+ * After a successful set/change it shows the one-time recovery code before calling [onDone].
  */
 @Composable
 fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () -> Unit) {
-    // Steps: verify (only CHANGE/DISABLE) -> new -> confirm (SETUP/CHANGE)
+    val context = LocalContext.current
+    // Steps: verify (only CHANGE/DISABLE) -> new -> confirm (SETUP/CHANGE) -> recovery
     var step by remember { mutableStateOf(if (mode == PinMode.SETUP) "new" else "verify") }
     var input by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf("") }
+    var recoveryCode by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
-    val title = when (mode) {
-        PinMode.SETUP -> "设置应用 PIN"
-        PinMode.CHANGE -> "修改应用 PIN"
-        PinMode.DISABLE -> "关闭应用锁"
+    val title = when (step) {
+        "recovery" -> "保存恢复代码"
+        else -> when (mode) {
+            PinMode.SETUP -> "设置应用 PIN"
+            PinMode.CHANGE -> "修改应用 PIN"
+            PinMode.DISABLE -> "关闭应用锁"
+        }
     }
     val hint = when (step) {
         "verify" -> "输入当前 PIN"
         "new" -> if (mode == PinMode.SETUP) "设置 6–12 位数字 PIN" else "输入新的 6–12 位 PIN"
-        else -> "再次输入以确认"
+        "confirm" -> "再次输入以确认"
+        else -> "忘记 PIN 时凭此代码重置，仅显示这一次"
     }
     val dotTotal = when (step) {
         "verify" -> lock.pinLength()
@@ -205,7 +418,12 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                 if (lock.verify(input)) {
                     input = ""
                     error = ""
-                    step = "new"
+                    if (mode == PinMode.DISABLE) {
+                        lock.disable()
+                        onDone()
+                    } else {
+                        step = "new"
+                    }
                 } else {
                     error = "当前 PIN 不正确"
                     input = ""
@@ -222,22 +440,24 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
                 error = ""
                 step = "confirm"
             }
-            else -> {
+            "confirm" -> {
                 if (input != firstPin) {
                     error = "两次输入不一致，请重新输入"
                     input = ""
                     step = "new"
                     return
                 }
-                lock.setPin(input)
-                onDone()
+                recoveryCode = lock.setPin(input)
+                input = ""
+                error = ""
+                step = "recovery"
             }
         }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(18.dp),
             color = VelaPalette.Panel,
             border = BorderStroke(1.dp, VelaPalette.Hair),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
@@ -248,46 +468,73 @@ fun PinDialog(mode: PinMode, lock: AppLock, onDismiss: () -> Unit, onDone: () ->
             ) {
                 Text(title, style = body(18, VelaPalette.TextHi, weight = FontWeight.SemiBold))
                 Spacer(Modifier.height(6.dp))
-                Text(hint, style = body(13, VelaPalette.TextMid))
-                Spacer(Modifier.height(18.dp))
-                PinDots(input.length, dotTotal, error.isNotEmpty())
-                Spacer(Modifier.height(10.dp))
-                Text(error.ifEmpty { " " }, style = body(13, VelaPalette.Coral), modifier = Modifier.height(20.dp))
-                Spacer(Modifier.height(8.dp))
-                PinKeypad(
-                    onDigit = { ch ->
-                        if (input.length < PinCrypto.MAX_LEN) {
+                Text(hint, style = body(13, VelaPalette.TextMid), textAlign = TextAlign.Center)
+                if (step == "recovery") {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        recoveryCode,
+                        style = mono(21, VelaPalette.Mint, weight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(VelaPalette.Ink)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "复制到剪贴板",
+                        style = body(13, VelaPalette.Mint),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("recovery code", recoveryCode))
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    DialogAction("我已保存", Modifier.fillMaxWidth(), onClick = onDone)
+                    Spacer(Modifier.height(6.dp))
+                } else {
+                    Spacer(Modifier.height(18.dp))
+                    PinDots(input.length, dotTotal, error.isNotEmpty())
+                    Spacer(Modifier.height(10.dp))
+                    Text(error.ifEmpty { " " }, style = body(13, VelaPalette.Coral), modifier = Modifier.height(20.dp))
+                    Spacer(Modifier.height(8.dp))
+                    PinKeypad(
+                        onDigit = { ch ->
+                            if (input.length < PinCrypto.MAX_LEN) {
+                                error = ""
+                                input += ch
+                                // Auto-submit once the known length is reached (verify step, or the
+                                // confirmation step when it matches the first PIN's length).
+                                if (step == "verify" && input.length == lock.pinLength()) submit()
+                                if (step == "confirm" && firstPin.isNotEmpty() && input.length == firstPin.length) submit()
+                            }
+                        },
+                        onDelete = {
+                            if (input.isNotEmpty()) input = input.dropLast(1)
                             error = ""
-                            input += ch
-                            // Auto-submit once the known length is reached (verify step, or the
-                            // confirmation step which is always 6–12: wait for 确定 there).
-                            if (step == "verify" && input.length == lock.pinLength()) submit()
-                        }
-                    },
-                    onDelete = {
-                        if (input.isNotEmpty()) input = input.dropLast(1)
-                        error = ""
-                    },
-                    onConfirm = { if (input.length >= PinCrypto.MIN_LEN) submit() },
-                    confirmEnabled = input.length >= PinCrypto.MIN_LEN
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "取消",
-                    style = body(14, VelaPalette.TextMid),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onDismiss)
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
+                        },
+                        onConfirm = { if (input.length >= PinCrypto.MIN_LEN) submit() },
+                        confirmEnabled = input.length >= PinCrypto.MIN_LEN
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "取消",
+                        style = body(14, VelaPalette.TextMid),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     }
 }
 
-// Local text helpers mirrored from CompanionScreen.kt keep this file self-contained.
-private fun body(size: Int, color: Color, weight: FontWeight = FontWeight.Normal): androidx.compose.ui.text.TextStyle =
-    androidx.compose.ui.text.TextStyle(fontSize = size.sp, lineHeight = (size + 6).sp, color = color, fontWeight = weight)
+private fun body(size: Int, color: Color, weight: FontWeight = FontWeight.Normal, lineHeight: Int = size + 6): androidx.compose.ui.text.TextStyle =
+    androidx.compose.ui.text.TextStyle(fontSize = size.sp, lineHeight = lineHeight.sp, color = color, fontWeight = weight)
 
 private fun mono(size: Int, color: Color, weight: FontWeight = FontWeight.Normal): androidx.compose.ui.text.TextStyle =
     androidx.compose.ui.text.TextStyle(fontSize = size.sp, lineHeight = (size + 5).sp, color = color, fontWeight = weight, fontFamily = FontFamily.Monospace)

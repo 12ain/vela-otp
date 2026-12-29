@@ -17,8 +17,11 @@ interface WatchTransport {
     /** True when the channel can also receive messages sent by the watch (velaotp.state). */
     val canReceive: Boolean get() = false
 
-    /** Starts listening for watch messages; no-op for send-only channels. */
-    fun startListening(context: Context, onMessage: (String) -> Unit, onError: (String) -> Unit) {}
+    /**
+     * Starts listening for watch messages; no-op for send-only channels. [onReady] fires once the
+     * listener is actually registered (queries sent before that would miss the reply).
+     */
+    fun startListening(context: Context, onMessage: (String) -> Unit, onError: (String) -> Unit, onReady: () -> Unit = {}) {}
 
     fun stopListening(context: Context) {}
 }

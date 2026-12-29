@@ -34,6 +34,22 @@ object PinCrypto {
         return diff == 0
     }
 
+    // Recovery code: 12 chars from a 32-char alphabet without look-alikes (I/L/O/0/1), shown as
+    // XXXX-XXXX-XXXX. ~60 bits of entropy, plenty for an offline-locked recovery token.
+    const val RECOVERY_LEN = 12
+    private const val RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+    fun generateRecoveryCode(random: SecureRandom = SecureRandom()): String {
+        val chars = CharArray(RECOVERY_LEN) { RECOVERY_ALPHABET[random.nextInt(RECOVERY_ALPHABET.length)] }
+        return String(chars).chunked(4).joinToString("-")
+    }
+
+    /** Uppercases and drops separators/spaces so users can type the code with or without dashes. */
+    fun normalizeRecovery(input: String): String =
+        input.uppercase().filter { it in RECOVERY_ALPHABET }.take(RECOVERY_LEN)
+
+    fun isValidRecovery(input: String): Boolean = normalizeRecovery(input).length == RECOVERY_LEN
+
     fun encode(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
 
     fun decode(text: String): ByteArray? = try {
@@ -51,17 +67,40 @@ class AppLock(context: Context) {
 
     fun pinLength(): Int = prefs.getInt(KEY_LEN, 6)
 
-    fun setPin(pin: String) {
+    /**
+     * Sets (or replaces) the PIN and generates a fresh recovery code, returning it in display
+     * form. Only the PBKDF2 hash of the normalised code is stored, so it can be shown just once.
+     */
+    fun setPin(pin: String): String {
         require(PinCrypto.isValidPin(pin)) { "invalid pin" }
         val salt = PinCrypto.newSalt()
         val hash = PinCrypto.hash(pin, salt)
+        val recovery = PinCrypto.generateRecoveryCode()
+        val recSalt = PinCrypto.newSalt()
+        val recHash = PinCrypto.hash(PinCrypto.normalizeRecovery(recovery), recSalt)
         prefs.edit()
             .putBoolean(KEY_ENABLED, true)
             .putString(KEY_SALT, PinCrypto.encode(salt))
             .putString(KEY_HASH, PinCrypto.encode(hash))
             .putInt(KEY_ROUNDS, PinCrypto.ROUNDS)
             .putInt(KEY_LEN, pin.length)
+            .putString(KEY_REC_SALT, PinCrypto.encode(recSalt))
+            .putString(KEY_REC_HASH, PinCrypto.encode(recHash))
+            .putInt(KEY_REC_ROUNDS, PinCrypto.ROUNDS)
             .apply()
+        return recovery
+    }
+
+    fun hasRecovery(): Boolean = prefs.contains(KEY_REC_HASH) && prefs.contains(KEY_REC_SALT)
+
+    fun verifyRecovery(code: String): Boolean {
+        if (!isEnabled()) return false
+        if (!PinCrypto.isValidRecovery(code)) return false
+        val salt = prefs.getString(KEY_REC_SALT, null)?.let { PinCrypto.decode(it) } ?: return false
+        val expected = prefs.getString(KEY_REC_HASH, null)?.let { PinCrypto.decode(it) } ?: return false
+        val rounds = prefs.getInt(KEY_REC_ROUNDS, PinCrypto.ROUNDS)
+        val actual = PinCrypto.hash(PinCrypto.normalizeRecovery(code), salt, rounds)
+        return PinCrypto.constantTimeEquals(actual, expected)
     }
 
     fun verify(pin: String): Boolean {
@@ -83,5 +122,8 @@ class AppLock(context: Context) {
         const val KEY_HASH = "hash"
         const val KEY_ROUNDS = "rounds"
         const val KEY_LEN = "len"
+        const val KEY_REC_SALT = "rec_salt"
+        const val KEY_REC_HASH = "rec_hash"
+        const val KEY_REC_ROUNDS = "rec_rounds"
     }
 }
