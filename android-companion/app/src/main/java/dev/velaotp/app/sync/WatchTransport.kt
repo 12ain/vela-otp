@@ -22,7 +22,7 @@ interface WatchTransport {
  */
 class ExportTransport : WatchTransport {
     override val id: String = "export"
-    override val displayName: String = "导出同步载荷（剪贴板）"
+    override val displayName: String = "剪贴板导出"
 
     override fun isAvailable(context: Context): Boolean = true
 

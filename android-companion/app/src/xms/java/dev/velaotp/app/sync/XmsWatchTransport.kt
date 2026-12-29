@@ -18,7 +18,7 @@ import com.xiaomi.xms.wearable.auth.Permission
  */
 class XmsWatchTransport : WatchTransport {
     override val id: String = "xms"
-    override val displayName: String = "小米穿戴服务（直连手表）"
+    override val displayName: String = "小米穿戴（直连）"
 
     override fun isAvailable(context: Context): Boolean = true
 

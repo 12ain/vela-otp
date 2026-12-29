@@ -5,17 +5,33 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+/** Palette: near-black instrument panel, one mint accent, hairline dividers. */
+object VelaPalette {
+    val Ink = Color(0xFF07090D)
+    val Panel = Color(0xFF10141B)
+    val PanelHi = Color(0xFF171C25)
+    val Hair = Color(0xFF1E2530)
+    val TextHi = Color(0xFFF3F6F8)
+    val TextMid = Color(0xFF97A2B2)
+    val TextLo = Color(0xFF7A8697)
+    val Mint = Color(0xFF57E3C2)
+    val MintInk = Color(0xFF04231C)
+    val Coral = Color(0xFFF0766E)
+}
+
 private val VelaOtpColors = darkColorScheme(
-    primary = Color(0xFF2DD4BF),
-    onPrimary = Color(0xFF00201C),
-    secondary = Color(0xFF8B95A5),
-    background = Color(0xFF0B1220),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF16181D),
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = Color(0xFF171A20),
-    onSurfaceVariant = Color(0xFFA3ADBB),
-    error = Color(0xFFF87171)
+    primary = VelaPalette.Mint,
+    onPrimary = VelaPalette.MintInk,
+    secondary = VelaPalette.TextMid,
+    background = VelaPalette.Ink,
+    onBackground = VelaPalette.TextHi,
+    surface = VelaPalette.Panel,
+    onSurface = VelaPalette.TextHi,
+    surfaceVariant = VelaPalette.PanelHi,
+    onSurfaceVariant = VelaPalette.TextMid,
+    outline = VelaPalette.Hair,
+    error = VelaPalette.Coral,
+    onError = Color(0xFF2A0B0A)
 )
 
 @Composable
