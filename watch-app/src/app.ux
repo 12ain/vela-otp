@@ -1,0 +1,6 @@
+// App entry. Page-level lifecycle lives in pages/*; shared state lives in common/scripts/session.js.
+
+export default {
+  onCreate() {},
+  onDestroy() {}
+}

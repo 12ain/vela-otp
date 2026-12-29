@@ -34,3 +34,7 @@ android-companion/**/libs/*.aar
 *.bw-export.json
 otpauth*.txt
 *.secret
+
+# aiot-toolkit scratch
+.temp_watch-app/
+.temp_*/

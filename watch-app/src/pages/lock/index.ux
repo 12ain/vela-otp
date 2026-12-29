@@ -1,0 +1,304 @@
+<template>
+  <div class="page">
+    <div class="head">
+      <text class="brand">腕上验证器</text>
+      <text class="hint">{{ hint }}</text>
+      <text class="masked">{{ masked }}</text>
+      <text class="error">{{ errorText }}</text>
+    </div>
+    <div class="pad">
+      <div class="key" for="{{ keys }}" onclick="press($item)">
+        <text class="key-text" if="{{ $item.length === 1 }}">{{ $item }}</text>
+        <text class="key-text key-text-sm" if="{{ $item.length !== 1 }}">{{ $item }}</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import * as session from '../../common/scripts/session'
+import * as store from '../../common/scripts/store'
+import * as vault from '../../common/scripts/vault'
+
+// Modes: setup -> confirm_setup | unlock | verify_old -> new_pin -> confirm_new
+export default {
+  private: {
+    mode: 'unlock',
+    input: '',
+    firstPin: '',
+    masked: '',
+    hint: '',
+    errorText: '',
+    pinLen: 6,
+    ready: false,
+    keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '确定']
+  },
+
+  onShow() {
+    this.input = ''
+    this.firstPin = ''
+    this.masked = ''
+    this.errorText = ''
+    this.ready = false
+
+    const changing = session.consumePinChange()
+    if (changing && session.isUnlocked()) {
+      this.mode = 'verify_old'
+      this.hint = '输入当前 PIN'
+      store.getPinLength((n) => {
+        this.pinLen = n
+        this.ready = true
+      })
+      return
+    }
+
+    session.lock()
+    store.isPinSet((isSet) => {
+      if (isSet) {
+        this.mode = 'unlock'
+        this.hint = '输入 PIN 解锁'
+        store.getPinLength((n) => {
+          this.pinLen = n
+          this.ready = true
+        })
+      } else {
+        this.mode = 'setup'
+        this.hint = '设置 6–12 位数字 PIN'
+        this.ready = true
+      }
+    })
+  },
+
+  syncMasked() {
+    let text = ''
+    for (let i = 0; i < this.input.length; i++) text += '●'
+    this.masked = text
+  },
+
+  press(key) {
+    if (!this.ready) return
+    if (key === '⌫') {
+      this.input = this.input.slice(0, this.input.length - 1)
+      this.syncMasked()
+      return
+    }
+    if (key === '确定') {
+      this.submit()
+      return
+    }
+    const fixedLength = this.mode === 'unlock' || this.mode === 'verify_old'
+    const max = fixedLength ? this.pinLen : vault.PIN_MAX
+    if (this.input.length >= max) return
+    this.input += key
+    this.errorText = ''
+    this.syncMasked()
+    if (fixedLength && this.input.length === this.pinLen) this.submit()
+  },
+
+  submit() {
+    const pin = this.input
+    if (this.mode === 'setup') {
+      if (!vault.isValidPin(pin)) {
+        this.errorText = 'PIN 需为 6–12 位数字'
+        return
+      }
+      this.firstPin = pin
+      this.input = ''
+      this.syncMasked()
+      this.errorText = ''
+      this.mode = 'confirm_setup'
+      this.hint = '再次输入以确认'
+      return
+    }
+
+    if (this.mode === 'confirm_setup') {
+      if (pin !== this.firstPin) {
+        this.firstPin = ''
+        this.input = ''
+        this.syncMasked()
+        this.mode = 'setup'
+        this.hint = '设置 6–12 位数字 PIN'
+        this.errorText = '两次输入不一致，请重新设置'
+        return
+      }
+      store.createVault(pin, (res) => {
+        if (res.ok) {
+          session.setNotice('PIN 已设置，请从手机端推送验证码')
+          router.replace({ uri: '/pages/index' })
+        } else {
+          this.input = ''
+          this.syncMasked()
+          this.errorText = '创建失败，请重试'
+        }
+      })
+      return
+    }
+
+    if (this.mode === 'unlock') {
+      store.unlock(pin, (res) => {
+        if (res.ok) {
+          router.replace({ uri: '/pages/index' })
+          return
+        }
+        this.input = ''
+        this.syncMasked()
+        if (res.wiped) {
+          this.mode = 'setup'
+          this.firstPin = ''
+          this.hint = '设置 6–12 位数字 PIN'
+          this.errorText = '连续错误 5 次，数据已清空'
+          return
+        }
+        if (res.reason === 'novault' || res.reason === 'malformed') {
+          this.errorText = '本地数据异常，请重新设置 PIN'
+          return
+        }
+        this.errorText = 'PIN 错误，还可尝试 ' + res.remaining + ' 次'
+      })
+      return
+    }
+
+    if (this.mode === 'verify_old') {
+      store.unlock(pin, (res) => {
+        if (res.ok) {
+          this.input = ''
+          this.syncMasked()
+          this.errorText = ''
+          this.mode = 'new_pin'
+          this.hint = '设置新的 PIN（6–12 位）'
+          return
+        }
+        this.input = ''
+        this.syncMasked()
+        if (res.wiped) {
+          this.mode = 'setup'
+          this.firstPin = ''
+          this.hint = '设置 6–12 位数字 PIN'
+          this.errorText = '连续错误 5 次，数据已清空'
+          return
+        }
+        this.errorText = 'PIN 错误，还可尝试 ' + res.remaining + ' 次'
+      })
+      return
+    }
+
+    if (this.mode === 'new_pin') {
+      if (!vault.isValidPin(pin)) {
+        this.errorText = 'PIN 需为 6–12 位数字'
+        return
+      }
+      this.firstPin = pin
+      this.input = ''
+      this.syncMasked()
+      this.errorText = ''
+      this.mode = 'confirm_new'
+      this.hint = '再次输入新 PIN'
+      return
+    }
+
+    if (this.mode === 'confirm_new') {
+      if (pin !== this.firstPin) {
+        this.firstPin = ''
+        this.input = ''
+        this.syncMasked()
+        this.mode = 'new_pin'
+        this.hint = '设置新的 PIN（6–12 位）'
+        this.errorText = '两次输入不一致，请重新设置'
+        return
+      }
+      store.changePin(pin, (res) => {
+        if (res.ok) {
+          session.setNotice('PIN 已更新')
+          router.back()
+        } else {
+          this.input = ''
+          this.syncMasked()
+          this.errorText = '修改失败：' + (res.reason || '未知错误')
+        }
+      })
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  padding: 16px 24px 10px 24px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #000000;
+}
+
+.head {
+  width: 100%;
+  height: 150px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand {
+  font-size: 20px;
+  color: #8b95a5;
+  font-weight: bold;
+}
+
+.hint {
+  margin-top: 8px;
+  font-size: 21px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.masked {
+  margin-top: 8px;
+  height: 42px;
+  font-size: 32px;
+  color: #2dd4bf;
+  text-align: center;
+}
+
+.error {
+  margin-top: 4px;
+  height: 24px;
+  width: 100%;
+  font-size: 16px;
+  color: #f87171;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.pad {
+  width: 384px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.key {
+  width: 120px;
+  height: 60px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background-color: #171a20;
+  align-items: center;
+  justify-content: center;
+}
+
+.key-text {
+  font-size: 28px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+.key-text-sm {
+  font-size: 19px;
+  color: #a3adbb;
+  font-weight: normal;
+}
+</style>

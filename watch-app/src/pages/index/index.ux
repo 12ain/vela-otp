@@ -1,0 +1,351 @@
+<template>
+  <div class="page">
+    <div class="top">
+      <div class="title-row">
+        <text class="title">验证码</text>
+        <div class="pill" onclick="openSettings">
+          <text class="pill-text">设置</text>
+        </div>
+      </div>
+      <text class="sub">{{ subline }}</text>
+    </div>
+
+    <div class="empty" if="{{ rows.length === 0 }}">
+      <text class="empty-title">还没有验证码</text>
+      <text class="empty-copy">保持解锁状态，从手机端 vela-otp 伴生端推送同步</text>
+    </div>
+
+    <scroll class="list" scroll-y="true" if="{{ rows.length > 0 }}">
+      <div class="row" for="{{ rows }}" onclick="onRow($item)">
+        <text class="section" if="{{ $item.kind === 'header' }}">{{ $item.text }}</text>
+        <div class="card" if="{{ $item.kind === 'item' }}">
+          <div class="card-left">
+            <text class="issuer">{{ $item.issuer }}</text>
+            <text class="account" if="{{ $item.sub !== '' }}">{{ $item.sub }}</text>
+          </div>
+          <div class="card-right">
+            <text class="code">{{ $item.code }}</text>
+            <text class="remain" if="{{ !$item.expiring }}">{{ $item.remainText }}</text>
+            <text class="remain remain-warn" if="{{ $item.expiring }}">{{ $item.remainText }}</text>
+          </div>
+        </div>
+      </div>
+    </scroll>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import * as session from '../../common/scripts/session'
+import * as store from '../../common/scripts/store'
+import * as state from '../../common/scripts/state'
+import * as totp from '../../common/scripts/totp'
+import * as sync from '../../common/scripts/sync'
+
+const SYNC_ERROR_TEXT = {
+  locked: '上次推送时手表未解锁，请解锁后重新推送',
+  unsupported_version: '手机端协议版本不兼容',
+  payload_too_large: '同步数据过大，已拒绝',
+  too_many_items: '条目数超过 200，已拒绝',
+  bad_json: '同步数据格式错误',
+  bad_payload: '同步数据格式错误',
+  missing_items: '同步数据缺少条目',
+  bad_mode: '同步模式不支持',
+  storage_error: '手表存储写入失败',
+  interconnect_error: '与手机的连接异常'
+}
+
+export default {
+  private: {
+    rows: [],
+    subline: '',
+    notice: '',
+    recentIds: [],
+    timer: null,
+    alive: false
+  },
+
+  onShow() {
+    if (!session.isUnlocked()) {
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    session.touch()
+    this.alive = true
+    this.notice = session.popNotice()
+    sync.attach((evt) => {
+      this.onSyncEvent(evt)
+    })
+    store.getRecent((recent) => {
+      this.recentIds = recent || []
+      this.refreshRows()
+    })
+    this.refreshMeta()
+    this.refreshRows()
+    this.startTicker()
+  },
+
+  onHide() {
+    this.alive = false
+    this.stopTicker()
+  },
+
+  onDestroy() {
+    this.alive = false
+    this.stopTicker()
+  },
+
+  onSyncEvent(evt) {
+    if (evt && evt.reset) {
+      session.setNotice('手机端已清空全部数据，请重新设置 PIN')
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    if (evt && evt.error) {
+      this.notice = SYNC_ERROR_TEXT[evt.error] || ('同步失败：' + evt.error)
+    } else {
+      this.notice = ''
+    }
+    store.getRecent((recent) => {
+      this.recentIds = recent || []
+      this.refreshMeta()
+      this.refreshRows()
+    })
+  },
+
+  refreshMeta() {
+    store.loadMeta((meta) => {
+      if (this.notice) {
+        this.subline = this.notice
+        return
+      }
+      if (meta.lastSyncError) {
+        this.subline = SYNC_ERROR_TEXT[meta.lastSyncError] || ('同步失败：' + meta.lastSyncError)
+        return
+      }
+      if (meta.lastSyncAt > 0) {
+        this.subline = '已同步 ' + meta.lastSyncCount + ' 条 · ' + this.formatTime(meta.lastSyncAt)
+        return
+      }
+      this.subline = '尚未同步 · 从手机端推送'
+    })
+  },
+
+  formatTime(ts) {
+    const date = new Date(ts)
+    const hh = date.getHours()
+    const mm = date.getMinutes()
+    return (hh < 10 ? '0' + hh : '' + hh) + ':' + (mm < 10 ? '0' + mm : '' + mm)
+  },
+
+  refreshRows() {
+    const items = session.getItems()
+    const sections = state.buildSections(items, this.recentIds)
+    const now = Date.now()
+    const rows = []
+
+    const pushItems = (title, list) => {
+      if (!list || list.length === 0) return
+      rows.push({ kind: 'header', key: 'h-' + title, text: title })
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i]
+        const st = totp.tokenState(item, now)
+        rows.push({
+          kind: 'item',
+          key: item.id,
+          id: item.id,
+          issuer: item.issuer,
+          sub: item.account || '',
+          code: st.grouped,
+          remainText: st.remaining + 's',
+          expiring: st.expiring
+        })
+      }
+    }
+
+    pushItems('置顶', sections.pinned)
+    pushItems('最近使用', sections.recent)
+    for (let i = 0; i < sections.groups.length; i++) {
+      pushItems(sections.groups[i].category, sections.groups[i].items)
+    }
+    this.rows = rows
+  },
+
+  startTicker() {
+    this.stopTicker()
+    this.timer = setInterval(() => {
+      if (!session.isUnlocked()) {
+        this.stopTicker()
+        router.replace({ uri: '/pages/lock' })
+        return
+      }
+      this.refreshRows()
+    }, 1000)
+  },
+
+  stopTicker() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  },
+
+  onRow(row) {
+    if (!row || row.kind !== 'item') return
+    session.touch()
+    session.setSelectedId(row.id)
+    router.push({ uri: '/pages/detail' })
+  },
+
+  openSettings() {
+    session.touch()
+    router.push({ uri: '/pages/settings' })
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  padding: 18px 20px 6px 20px;
+  flex-direction: column;
+  background-color: #000000;
+}
+
+.top {
+  width: 100%;
+  flex-direction: column;
+  margin-bottom: 6px;
+}
+
+.title-row {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 28px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.pill {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 20px;
+  background-color: #171a20;
+  align-items: center;
+  justify-content: center;
+}
+
+.pill-text {
+  font-size: 17px;
+  color: #a3adbb;
+}
+
+.sub {
+  margin-top: 4px;
+  font-size: 15px;
+  color: #8b95a5;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.empty {
+  flex: 1;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-title {
+  font-size: 22px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.empty-copy {
+  margin-top: 10px;
+  width: 300px;
+  font-size: 16px;
+  color: #8b95a5;
+  text-align: center;
+}
+
+.list {
+  flex: 1;
+  width: 100%;
+}
+
+.row {
+  width: 100%;
+  flex-direction: column;
+}
+
+.section {
+  margin-top: 8px;
+  margin-bottom: 6px;
+  font-size: 15px;
+  color: #8b95a5;
+}
+
+.card {
+  width: 100%;
+  height: 84px;
+  margin-bottom: 8px;
+  padding: 0 18px;
+  border-radius: 20px;
+  background-color: #16181d;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card-left {
+  flex: 1;
+  flex-direction: column;
+}
+
+.issuer {
+  font-size: 21px;
+  color: #ffffff;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.account {
+  margin-top: 4px;
+  font-size: 15px;
+  color: #8b95a5;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.card-right {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.code {
+  font-size: 30px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: right;
+}
+
+.remain {
+  margin-top: 2px;
+  font-size: 14px;
+  color: #8b95a5;
+  text-align: right;
+}
+
+.remain-warn {
+  color: #f59e0b;
+}
+</style>

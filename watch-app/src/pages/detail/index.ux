@@ -1,0 +1,316 @@
+<template>
+  <div class="page" onswipe="onSwipe">
+    <div class="bar">
+      <div class="bar-btn" onclick="goBack">
+        <text class="bar-text">返回</text>
+      </div>
+      <div class="bar-btn" onclick="togglePin">
+        <text class="bar-text">{{ pinLabel }}</text>
+      </div>
+    </div>
+
+    <div class="body" if="{{ found }}">
+      <text class="issuer">{{ issuer }}</text>
+      <text class="account" if="{{ account !== '' }}">{{ account }}</text>
+      <text class="chip">{{ category }} · {{ metaText }}</text>
+
+      <text class="code">{{ grouped }}</text>
+
+      <div class="track">
+        <div class="fill" style="width: {{ progress }}%"></div>
+      </div>
+      <text class="remain" if="{{ !expiring }}">剩余 {{ remaining }} 秒</text>
+      <text class="remain remain-warn" if="{{ expiring }}">剩余 {{ remaining }} 秒 · 即将刷新</text>
+
+      <div class="del" onclick="tapDelete">
+        <text class="del-text">{{ deleteLabel }}</text>
+      </div>
+    </div>
+
+    <div class="missing" if="{{ !found }}">
+      <text class="missing-text">条目不存在</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import * as session from '../../common/scripts/session'
+import * as store from '../../common/scripts/store'
+import * as state from '../../common/scripts/state'
+import * as totp from '../../common/scripts/totp'
+
+export default {
+  private: {
+    found: false,
+    item: null,
+    issuer: '',
+    account: '',
+    category: '',
+    metaText: '',
+    grouped: '',
+    remaining: 30,
+    progress: 100,
+    expiring: false,
+    pinLabel: '置顶',
+    deleteLabel: '删除',
+    pinned: false,
+    timer: null,
+    deleteTimer: null,
+    deleteArmed: false
+  },
+
+  onShow() {
+    if (!session.isUnlocked()) {
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    if (session.lockIfExpired()) {
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    session.touch()
+    this.deleteArmed = false
+    this.deleteLabel = '删除'
+    const id = session.getSelectedId()
+    const item = state.findItem(session.getItems(), id)
+    if (!item) {
+      this.found = false
+      return
+    }
+    this.item = item
+    this.found = true
+    this.pinned = item.pinned === true
+    this.pinLabel = this.pinned ? '取消置顶' : '置顶'
+    this.issuer = item.issuer
+    this.account = item.account || ''
+    this.category = item.category || '默认'
+    this.metaText = item.algorithm + ' · ' + item.digits + ' 位 · ' + item.period + ' 秒'
+    this.rememberRecent(id)
+    this.tick()
+    this.startTicker()
+  },
+
+  onHide() {
+    this.stopTicker()
+  },
+
+  onDestroy() {
+    this.stopTicker()
+    if (this.deleteTimer) {
+      clearTimeout(this.deleteTimer)
+      this.deleteTimer = null
+    }
+  },
+
+  rememberRecent(id) {
+    store.getRecent((recent) => {
+      store.setRecent(state.pushRecent(recent || [], id), function () {})
+    })
+  },
+
+  tick() {
+    if (!this.item) return
+    const st = totp.tokenState(this.item, Date.now())
+    this.grouped = st.grouped
+    this.remaining = st.remaining
+    this.progress = st.progress
+    this.expiring = st.expiring
+  },
+
+  startTicker() {
+    this.stopTicker()
+    this.timer = setInterval(() => {
+      if (!session.isUnlocked()) {
+        this.stopTicker()
+        router.replace({ uri: '/pages/lock' })
+        return
+      }
+      this.tick()
+    }, 200)
+  },
+
+  stopTicker() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  },
+
+  onSwipe(event) {
+    if (event && event.direction === 'right') this.goBack()
+  },
+
+  goBack() {
+    session.touch()
+    router.back()
+  },
+
+  togglePin() {
+    if (!this.item) return
+    session.touch()
+    const items = session.getItems().slice()
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].id === this.item.id) {
+        items[i] = Object.assign({}, items[i], { pinned: !this.pinned })
+      }
+    }
+    store.updateItems(items, () => {
+      const updated = state.findItem(items, this.item.id)
+      if (updated) {
+        this.item = updated
+        this.pinned = updated.pinned === true
+        this.pinLabel = this.pinned ? '取消置顶' : '置顶'
+      }
+    })
+  },
+
+  tapDelete() {
+    if (!this.item) return
+    session.touch()
+    if (!this.deleteArmed) {
+      this.deleteArmed = true
+      this.deleteLabel = '再点一次删除'
+      this.deleteTimer = setTimeout(() => {
+        this.deleteArmed = false
+        this.deleteLabel = '删除'
+      }, 4000)
+      return
+    }
+    if (this.deleteTimer) {
+      clearTimeout(this.deleteTimer)
+      this.deleteTimer = null
+    }
+    const id = this.item.id
+    const items = session.getItems().filter((it) => it.id !== id)
+    store.updateItems(items, () => {
+      store.getRecent((recent) => {
+        store.setRecent(state.pruneRecent(recent || [], items), function () {})
+      })
+      router.back()
+    })
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  padding: 14px 22px 10px 22px;
+  flex-direction: column;
+  background-color: #000000;
+}
+
+.bar {
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.bar-btn {
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 21px;
+  background-color: #171a20;
+  align-items: center;
+  justify-content: center;
+}
+
+.bar-text {
+  font-size: 17px;
+  color: #a3adbb;
+}
+
+.body {
+  flex: 1;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.issuer {
+  font-size: 24px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.account {
+  margin-top: 4px;
+  font-size: 16px;
+  color: #8b95a5;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.chip {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #2dd4bf;
+  text-align: center;
+}
+
+.code {
+  margin-top: 18px;
+  font-size: 62px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+.track {
+  margin-top: 16px;
+  width: 320px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #1f232b;
+}
+
+.fill {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #2dd4bf;
+}
+
+.remain {
+  margin-top: 8px;
+  font-size: 16px;
+  color: #8b95a5;
+  text-align: center;
+}
+
+.remain-warn {
+  color: #f59e0b;
+}
+
+.del {
+  margin-top: 14px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 22px;
+  background-color: #2a1616;
+  align-items: center;
+  justify-content: center;
+}
+
+.del-text {
+  font-size: 17px;
+  color: #f87171;
+}
+
+.missing {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+.missing-text {
+  font-size: 20px;
+  color: #8b95a5;
+}
+</style>

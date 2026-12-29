@@ -72,8 +72,13 @@ export function seal(items, pin, options) {
   const opts = options || {}
   const rounds = opts.rounds || KDF_ROUNDS
   const salt = opts.salt || randomBytes(SALT_LEN)
-  const iv = opts.iv || randomBytes(IV_LEN)
   const master = deriveMaster(pin, salt, rounds)
+  const iv = opts.iv || randomBytes(IV_LEN)
+  return sealWithMaster(items, master, salt, rounds, iv)
+}
+
+// Re-seals with an already derived master key (used while unlocked, so the PIN need not be kept in memory).
+export function sealWithMaster(items, master, salt, rounds, iv) {
   const keys = deriveKeys(master)
   const plaintext = utf8Encode(JSON.stringify(items))
   const ct = aes256CbcEncrypt(keys.encKey, iv, plaintext)
@@ -91,8 +96,8 @@ export function seal(items, pin, options) {
   }
 }
 
-// Returns { ok: true, items } or { ok: false, reason } — never throws on malformed input.
-export function open(envelope, pin) {
+// Validates envelope shape and PIN format without key derivation.
+function precheck(envelope, pin) {
   if (!envelope || typeof envelope !== 'object') return { ok: false, reason: 'malformed' }
   if (envelope.v !== VAULT_VERSION) return { ok: false, reason: 'unsupported_version' }
   if (typeof envelope.salt !== 'string' || typeof envelope.iv !== 'string' ||
@@ -102,19 +107,39 @@ export function open(envelope, pin) {
     return { ok: false, reason: 'malformed' }
   }
   if (!isValidPin(pin)) return { ok: false, reason: 'invalid_pin' }
-  let salt, iv, ct, mac
+  return { ok: true }
+}
+
+// Returns { ok: true, items } or { ok: false, reason } — never throws on malformed input.
+export function open(envelope, pin) {
+  const pre = precheck(envelope, pin)
+  if (!pre.ok) return pre
+  let salt
   try {
     salt = base64ToBytes(envelope.salt)
+  } catch (error) {
+    return { ok: false, reason: 'malformed' }
+  }
+  if (salt.length !== SALT_LEN) return { ok: false, reason: 'malformed' }
+  return openWithMaster(envelope, deriveMaster(pin, salt, envelope.rounds))
+}
+
+// Same as open() but with an already derived master key (avoids a second KDF pass on unlock).
+export function openWithMaster(envelope, master) {
+  if (!envelope || typeof envelope !== 'object' || envelope.v !== VAULT_VERSION) {
+    return { ok: false, reason: 'malformed' }
+  }
+  let iv, ct, mac
+  try {
     iv = base64ToBytes(envelope.iv)
     ct = base64ToBytes(envelope.ct)
     mac = base64ToBytes(envelope.mac)
   } catch (error) {
     return { ok: false, reason: 'malformed' }
   }
-  if (salt.length !== SALT_LEN || iv.length !== IV_LEN || ct.length === 0 || ct.length % 16 !== 0) {
+  if (iv.length !== IV_LEN || ct.length === 0 || ct.length % 16 !== 0) {
     return { ok: false, reason: 'malformed' }
   }
-  const master = deriveMaster(pin, salt, envelope.rounds)
   const keys = deriveKeys(master)
   const expected = hmacSha256(keys.macKey, macInput(envelope.salt, envelope.rounds, envelope.iv, envelope.ct))
   if (!constantTimeEqual(expected, mac)) return { ok: false, reason: 'auth' }

@@ -1,0 +1,19 @@
+{
+  "name": "vela-otp-watch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "vela-otp Vela quick app for Redmi Watch 6 (offline TOTP with PIN lock)",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "aiot start --watch",
+    "build": "aiot build",
+    "release": "aiot release",
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/jsc": "^1.0.3",
+    "aiot-toolkit": "^2.0.5"
+  }
+}

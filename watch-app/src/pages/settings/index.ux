@@ -1,0 +1,218 @@
+<template>
+  <div class="page" onswipe="onSwipe">
+    <div class="title-row">
+      <text class="title">设置</text>
+      <div class="pill" onclick="goBack">
+        <text class="pill-text">返回</text>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="line">
+        <text class="k">条目</text>
+        <text class="v">{{ itemCount }} 条</text>
+      </div>
+      <div class="line">
+        <text class="k">最近同步</text>
+        <text class="v">{{ syncText }}</text>
+      </div>
+      <div class="line">
+        <text class="k">协议 / 版本</text>
+        <text class="v">v1 · {{ version }}</text>
+      </div>
+    </div>
+
+    <text class="notice" if="{{ notice !== '' }}">{{ notice }}</text>
+
+    <div class="btn" onclick="changePin">
+      <text class="btn-text">修改 PIN</text>
+    </div>
+    <div class="btn btn-danger" onclick="tapWipe">
+      <text class="btn-text btn-danger-text">{{ wipeLabel }}</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import * as session from '../../common/scripts/session'
+import * as store from '../../common/scripts/store'
+
+const VERSION = '0.1.0'
+
+export default {
+  private: {
+    itemCount: 0,
+    syncText: '尚未同步',
+    version: VERSION,
+    notice: '',
+    wipeLabel: '清空全部数据',
+    wipeArmed: false,
+    wipeTimer: null
+  },
+
+  onShow() {
+    if (!session.isUnlocked()) {
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    if (session.lockIfExpired()) {
+      router.replace({ uri: '/pages/lock' })
+      return
+    }
+    session.touch()
+    this.wipeArmed = false
+    this.wipeLabel = '清空全部数据'
+    this.notice = session.popNotice()
+    this.itemCount = session.getItems().length
+    store.loadMeta((meta) => {
+      if (meta.lastSyncAt > 0) {
+        const date = new Date(meta.lastSyncAt)
+        const hh = date.getHours()
+        const mm = date.getMinutes()
+        this.syncText = '已同步 ' + meta.lastSyncCount + ' 条 · ' +
+          (hh < 10 ? '0' + hh : '' + hh) + ':' + (mm < 10 ? '0' + mm : '' + mm)
+      } else {
+        this.syncText = '尚未同步'
+      }
+    })
+  },
+
+  onDestroy() {
+    if (this.wipeTimer) {
+      clearTimeout(this.wipeTimer)
+      this.wipeTimer = null
+    }
+  },
+
+  onSwipe(event) {
+    if (event && event.direction === 'right') this.goBack()
+  },
+
+  goBack() {
+    session.touch()
+    router.back()
+  },
+
+  changePin() {
+    session.touch()
+    session.requestPinChange()
+    router.push({ uri: '/pages/lock' })
+  },
+
+  tapWipe() {
+    session.touch()
+    if (!this.wipeArmed) {
+      this.wipeArmed = true
+      this.wipeLabel = '再点一次：清空全部数据'
+      this.wipeTimer = setTimeout(() => {
+        this.wipeArmed = false
+        this.wipeLabel = '清空全部数据'
+      }, 4000)
+      return
+    }
+    if (this.wipeTimer) {
+      clearTimeout(this.wipeTimer)
+      this.wipeTimer = null
+    }
+    store.wipeAll(() => {
+      session.setNotice('已清空全部数据，请重新设置 PIN')
+      router.replace({ uri: '/pages/lock' })
+    })
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  padding: 18px 22px 10px 22px;
+  flex-direction: column;
+  background-color: #000000;
+}
+
+.title-row {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 28px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.pill {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 20px;
+  background-color: #171a20;
+  align-items: center;
+  justify-content: center;
+}
+
+.pill-text {
+  font-size: 17px;
+  color: #a3adbb;
+}
+
+.card {
+  margin-top: 14px;
+  width: 100%;
+  padding: 8px 18px;
+  border-radius: 20px;
+  background-color: #16181d;
+  flex-direction: column;
+}
+
+.line {
+  width: 100%;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.k {
+  font-size: 17px;
+  color: #8b95a5;
+}
+
+.v {
+  font-size: 17px;
+  color: #ffffff;
+}
+
+.notice {
+  margin-top: 10px;
+  font-size: 16px;
+  color: #2dd4bf;
+  text-align: center;
+}
+
+.btn {
+  margin-top: 12px;
+  width: 100%;
+  height: 56px;
+  border-radius: 18px;
+  background-color: #171a20;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.btn-danger {
+  background-color: #2a1616;
+}
+
+.btn-danger-text {
+  color: #f87171;
+}
+</style>
